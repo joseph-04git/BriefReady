@@ -14,6 +14,13 @@ export const ProjectTypeSchema = z.enum([
 ]);
 export type ProjectType = z.infer<typeof ProjectTypeSchema>;
 
+export const ClientClarificationSchema = z.object({
+  id: z.string().trim().min(1).max(120),
+  question: z.string().trim().min(1).max(1000),
+  answer: z.string().trim().min(1).max(2000),
+});
+export type ClientClarification = z.infer<typeof ClientClarificationSchema>;
+
 export const AnalyzeRequestSchema = z.object({
   projectType: ProjectTypeSchema.default("General software"),
   projectRequest: z
@@ -27,6 +34,22 @@ export const AnalyzeRequestSchema = z.object({
       MAX_REQUEST_LENGTH,
       `Project request must be ${MAX_REQUEST_LENGTH.toLocaleString()} characters or fewer.`
     ),
+  clarifications: z
+    .array(ClientClarificationSchema)
+    .max(20, "No more than 20 client clarification answers may be analyzed.")
+    .default([]),
+}).superRefine((request, context) => {
+  const clarificationLength = request.clarifications.reduce(
+    (total, item) => total + item.question.length + item.answer.length,
+    0
+  );
+  if (clarificationLength > MAX_REQUEST_LENGTH) {
+    context.addIssue({
+      code: "custom",
+      path: ["clarifications"],
+      message: `Client clarification context must be ${MAX_REQUEST_LENGTH.toLocaleString()} characters or fewer.`,
+    });
+  }
 });
 
 const PrioritySchema = z.preprocess(
@@ -90,13 +113,24 @@ export type AiClientQuestion = z.infer<typeof AiClientQuestionSchema>;
 export type AiBriefResponse = z.infer<typeof AiBriefResponseSchema>;
 
 export type QuoteMatchStatus = "exact" | "normalized" | "not_found" | "missing";
+export type EvidenceSourceKind = "original_request" | "client_clarification";
+
+export interface VerificationSource {
+  id: string;
+  label: string;
+  text: string;
+  kind: EvidenceSourceKind;
+}
 
 export interface VerifiedRequirement {
   id: string;
   requirement: string;
+  userSuggestedWording?: string;
   category: string;
   evidenceQuote: string;
+  evidenceSource?: EvidenceSourceKind;
   scopeClarification?: string;
+  clarificationQuestion?: string;
   quoteVerified: true;
   matchStatus: "exact" | "normalized";
 }
@@ -106,6 +140,7 @@ export interface FlaggedAssumption {
   claim: string;
   category: string;
   claimedQuote: string;
+  claimedSource?: EvidenceSourceKind;
   reason: string;
   matchStatus: QuoteMatchStatus;
 }
@@ -113,6 +148,7 @@ export interface FlaggedAssumption {
 export interface VerifiedUnclearWording {
   id: string;
   phrase: string;
+  userSuggestedClarification?: string;
   quoteVerified: boolean;
   matchStatus: QuoteMatchStatus;
   issue: string;
@@ -122,6 +158,7 @@ export interface VerifiedUnclearWording {
 export interface VerifiedMissingInformation {
   id: string;
   topic: string;
+  userSuggestedDecision?: string;
   whyItMatters: string;
   suggestedDecision: string;
   priority: PriorityLevel;
@@ -133,7 +170,10 @@ export interface VerifiedDeliverable {
   id: string;
   title: string;
   description: string;
+  userSuggestedTitle?: string;
+  userSuggestedDescription?: string;
   evidenceQuote: string;
+  evidenceSource?: EvidenceSourceKind;
   quoteVerified: boolean;
   matchStatus: QuoteMatchStatus;
   source: "explicit_request" | "ai_suggested";
@@ -142,7 +182,12 @@ export interface VerifiedDeliverable {
 
 export interface VerifiedClientQuestion {
   id: string;
+  relatedMissingId?: string;
+  relatedUnclearId?: string;
+  relatedRequirementId?: string;
+  questionKey?: string;
   question: string;
+  userSuggestedQuestion?: string;
   priority: PriorityLevel;
   category: string;
   rationale: string;
@@ -185,3 +230,32 @@ export interface AnalyzeApiError {
   code: string;
   details?: string[];
 }
+
+export const SemanticReviewApiResponseSchema = z.object({
+  findings: z.array(
+    z.object({
+      kind: z.string(),
+      explanation: z.string(),
+      evidenceQuote: z.string(),
+      evidenceSource: z.string(),
+      requirementIds: z.array(z.string()),
+    })
+  ),
+  dependencies: z.array(
+    z.object({
+      fromId: z.string(),
+      toId: z.string(),
+      reason: z.string(),
+    })
+  ),
+  criteria: z.array(
+    z.object({
+      requirementId: z.string(),
+      criterion: z.string(),
+    })
+  ),
+  scopeNotes: z.array(z.string()),
+});
+export type SemanticReviewApiResponse = z.infer<
+  typeof SemanticReviewApiResponseSchema
+>;

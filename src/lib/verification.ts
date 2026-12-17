@@ -1,3 +1,4 @@
+import { factualValuesSupported, findTypoTolerantQuote, isNegative, isSchedulingAvailability, requirementsConflict } from "./evidence-consistency";
 import {
   AiBriefResponse,
   AiBriefResponseSchema,
@@ -7,6 +8,7 @@ import {
   PriorityLevel,
   ProjectType,
   QuoteMatchStatus,
+  VerificationSource,
   VerificationSummary,
   VerifiedClientQuestion,
   VerifiedDeliverable,
@@ -22,9 +24,154 @@ export interface QuoteVerificationResult {
   cleanedQuote: string;
 }
 
+interface SourcedQuoteVerification extends QuoteVerificationResult {
+  sourceKind?: VerificationSource["kind"];
+}
+
+function verifyQuoteAcrossSources(
+  quote: string,
+  originalRequest: string,
+  supplementalSources: VerificationSource[]
+): SourcedQuoteVerification {
+  const originalCheck = verifyQuoteInRequest(quote, originalRequest);
+  if (originalCheck.verified) {
+    return { ...originalCheck, sourceKind: "original_request" };
+  }
+  for (const source of supplementalSources) {
+    const check = verifyQuoteInRequest(quote, source.text);
+    if (check.verified) {
+      return { ...check, sourceKind: source.kind };
+    }
+  }
+  return originalCheck;
+}
+
 export type ParseAiResponseResult =
   | { success: true; data: AiBriefResponse }
   | { success: false; error: string; issues: string[] };
+
+type JsonRecord = Record<string, unknown>;
+
+function isJsonRecord(value: unknown): value is JsonRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function omitNullFields(value: JsonRecord, fields: string[]): JsonRecord {
+  const normalized = { ...value };
+  fields.forEach((field) => {
+    if (normalized[field] === null) {
+      delete normalized[field];
+    }
+  });
+  return normalized;
+}
+
+function normalizeArray(
+  value: unknown,
+  normalizeString: (value: string) => JsonRecord | undefined,
+  normalizeObject: (value: JsonRecord) => JsonRecord
+): unknown {
+  if (value === undefined || value === null) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    return value;
+  }
+
+  return value.flatMap((item) => {
+    if (typeof item === "string") {
+      const normalized = normalizeString(item.trim());
+      return normalized ? [normalized] : [];
+    }
+    if (isJsonRecord(item)) {
+      return [normalizeObject(item)];
+    }
+    return [];
+  });
+}
+
+/**
+ * Repairs only structurally recoverable model output. In particular, evidence
+ * is never inferred: absent or invalid evidence quotes become empty strings.
+ */
+export function normalizeAiResponse(
+  value: unknown,
+  originalRequest = ""
+): unknown {
+  if (!isJsonRecord(value)) {
+    return value;
+  }
+
+  const response = { ...value };
+  response.confirmedRequirements = normalizeArray(
+    response.confirmedRequirements,
+    (requirement) =>
+      requirement
+        ? { requirement, evidenceQuote: "" }
+        : undefined,
+    (item) => {
+      const normalized = omitNullFields(item, ["id", "category"]);
+      if (typeof normalized.evidenceQuote !== "string") {
+        normalized.evidenceQuote = "";
+      }
+      return normalized;
+    }
+  );
+  response.unclearWording = normalizeArray(
+    response.unclearWording,
+    (phrase) =>
+      phrase && originalRequest.includes(phrase)
+        ? {
+            phrase,
+            issue: "This wording may have more than one interpretation.",
+            clarificationNeeded: "Please clarify the intended meaning of this phrase.",
+          }
+        : undefined,
+    (item) => omitNullFields(item, ["id"])
+  );
+  response.missingInformation = normalizeArray(
+    response.missingInformation,
+    (topic) =>
+      topic
+        ? {
+            topic,
+            whyItMatters: "This decision affects project scope and planning.",
+            suggestedDecision: "Confirm the preferred option before implementation.",
+          }
+        : undefined,
+    (item) => omitNullFields(item, ["id", "priority"])
+  );
+  response.deliverables = normalizeArray(
+    response.deliverables,
+    (title) =>
+      title
+        ? {
+            title,
+            description: "Suggested deliverable; confirm its scope and details.",
+            evidenceQuote: "",
+          }
+        : undefined,
+    (item) => {
+      const normalized = omitNullFields(item, ["id"]);
+      if (typeof normalized.evidenceQuote !== "string") {
+        normalized.evidenceQuote = "";
+      }
+      return normalized;
+    }
+  );
+  response.clientQuestions = normalizeArray(
+    response.clientQuestions,
+    (question) =>
+      question
+        ? {
+            question,
+            rationale: "Clarifying this point helps define project scope.",
+          }
+        : undefined,
+    (item) => omitNullFields(item, ["id", "priority", "category"])
+  );
+  return response;
+}
 
 interface MissingDecisionRule {
   idSuffix: string;
@@ -63,11 +210,11 @@ const ATTENDANCE_CONTEXT = /\b(?:attendance|student|classroom|school)\b/i;
 const GENERAL_EVENT_CONTEXT =
   /\b(?:events?|workshops?|conferences?|awareness programs?|seminars?|festivals?|community gatherings?)\b/i;
 const PAYMENT_CONTEXT =
-  /\b(?:online payment|payment processing|payment methods?|pay online|checkout)\b/i;
+  /\b(?:online payments?|payment processing|payment systems?|payment methods?|payment gateway|payment provider|payment processor|pay online|checkout)\b/i;
 const TIMELINE_MENTION_PATTERN =
   /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)[\s-]*(?:days?|weeks?|months?|quarters?)\b|\b(?:next|this)\s+(?:semester|term)\b|\b(?:q[1-4]|20\d{2}|january|february|march|april|may|june|july|august|september|october|november|december)\b/i;
 const EXACT_DATE_PATTERN =
-  /\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}(?:st|nd|rd|th)?(?:,\s*20\d{2})?\b|\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b/i;
+  /\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}(?:st|nd|rd|th)?(?:,\s*20\d{2})?\b|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:january|february|march|april|may|june|july|august|september|october|november|december)(?:\s+20\d{2})?\b|\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b/i;
 const UNRESOLVED_DECISION_PATTERN =
   /\b(?:haven['’]t|hasn['’]t|have not|has not|not yet|not selected|not chosen|not decided|not determined|undecided|unselected|still need to (?:choose|select|decide)|need to (?:choose|select|decide))\b/i;
 
@@ -90,7 +237,7 @@ const MISSING_DECISION_RULES: MissingDecisionRule[] = [
     idSuffix: "budget",
     topic: "Budget range and engagement model",
     requestPattern:
-      /(?:[$€£]\s*\d|\b\d+(?:,\d{3})*(?:\.\d+)?\s*(?:k|thousand|million|usd|eur|gbp|dollars?|euros?|pounds?)\b)/i,
+      /(?:[$€£₹]\s*\d|\b(?:inr|rs\.?)\s*\d|\b\d+(?:,\d{3})*(?:\.\d+)?\s*(?:k|thousand|million|usd|eur|gbp|inr|rupees?|dollars?|euros?|pounds?)\b)/i,
     aiCoveragePattern: /\b(budget|cost|pricing|price|retainer|payment|commercial)\b/i,
     whyItMatters:
       "Without a budget range, technical architecture and feature scope cannot be sized realistically.",
@@ -187,9 +334,9 @@ const MISSING_DECISION_RULES: MissingDecisionRule[] = [
     idSuffix: "payment-provider",
     topic: "Payment provider and checkout",
     requestPattern:
-      /\b(?:payment provider|payment processor|payment gateway|stripe|paypal|square|adyen)\b/i,
+      /\b(?:payment providers?|payment processors?|payment gateways?|payment systems?|stripe|paypal|square|adyen|razorpay|cashfree|paytm|phonepe)\b/i,
     aiCoveragePattern:
-      /\b(?:payment provider|processor|gateway|checkout integration)\b/i,
+      /\b(?:payment providers?|payment systems?|processor|gateway|checkout integration)\b/i,
     contextPattern: PAYMENT_CONTEXT,
     whyItMatters:
       "Payment processing affects checkout scope, fees, compliance, and transaction handling.",
@@ -269,7 +416,7 @@ const MISSING_DECISION_RULES: MissingDecisionRule[] = [
     idSuffix: "ml-accuracy",
     topic: "Minimum accuracy target",
     requestPattern:
-      /(?:\b\d+(?:\.\d+)?\s*%|\baccuracy target\b|\b(?:minimum|target|at least|acceptable)\s+(?:accuracy|precision|recall)\b)/i,
+      /\b\d+(?:\.\d+)?\s*%/i,
     aiCoveragePattern: /\b(?:accuracy target|minimum accuracy|acceptable accuracy|success threshold)\b/i,
     whyItMatters:
       "A measurable acceptance threshold is needed to validate model performance before release.",
@@ -583,6 +730,36 @@ const MISSING_DECISION_RULES: MissingDecisionRule[] = [
     question: "How will you measure whether the event was successful?",
     questionCategory: "Scope",
   },
+
+  {
+    idSuffix: "mobile-platform", topic: "Mobile platform targets",
+    requestPattern: /\b(?:android|ios|iphone|ipad)\b/i,
+    aiCoveragePattern: /\b(?:platform targets?|target platforms?|android or ios|android and ios)\b/i,
+    whyItMatters: "Platform choice affects build, testing and release requirements.",
+    suggestedDecision: "Confirm Android, iOS, or both.", priority: "high",
+    projectTypes: ["Mobile application"], questionKey: "mobile-platform",
+    question: "Which mobile platforms should the first release support (Android, iOS, or both)?", questionCategory: "Scope",
+  },
+  {
+    idSuffix: "mobile-offline", topic: "Mobile offline behaviour",
+    requestPattern: /\b(?:offline[- ]only|offline[- ]first|online[- ]only|always requires internet|works offline|no offline (?:mode|support)|requires an internet connection|syncs when online)\b/i,
+    aiCoveragePattern: /\b(?:offline|offline sync|internet connection)\b/i,
+    contextPattern: /\b(?:offline|connectivity|field|remote|travel|delivery|inventory|sync|network)\b/i,
+    whyItMatters: "Connectivity affects data access, synchronization and failure handling.",
+    suggestedDecision: "Specify which actions should work without connectivity and how changes synchronize.",
+    priority: "high", projectTypes: ["Mobile application"], questionKey: "mobile-offline",
+    question: "Which mobile actions must work offline, and how should data synchronize when connectivity returns?", questionCategory: "Technical",
+  },
+  {
+    idSuffix: "ml-hosting", topic: "Model inference hosting",
+    requestPattern: /\b(?:on-device inference|edge inference|local inference|cloud inference|host(?:ed)? (?:on|in) (?:aws|azure|gcp|vercel|a server|the cloud)|model hosted on|inference endpoint at|self-hosted model)\b/i,
+    aiCoveragePattern: /\b(?:model hosting|inference hosting|inference deployment|inference server|inference endpoint|on-device inference)\b/i,
+    whyItMatters: "Model hosting affects latency, privacy, hardware and operating cost.",
+    suggestedDecision: "Confirm whether inference runs on-device, on a private server, or through hosted infrastructure.",
+    priority: "high", projectTypes: ["AI/ML Project"], questionKey: "ml-hosting",
+    question: "Where should model inference run (on-device, private server, or hosted infrastructure)?", questionCategory: "Technical",
+  },
+
 ];
 
 const SPECULATIVE_LANGUAGE_PATTERN =
@@ -674,7 +851,7 @@ function claimKeywords(value: string): Set<string> {
  * meaningful overlap between the claim and the quoted evidence to catch
  * claims that attach unrelated or exaggerated functionality to a real quote.
  */
-function claimIsSupportedByQuote(requirement: string, quote: string): boolean {
+export function claimIsSupportedByQuote(requirement: string, quote: string): boolean {
   const claimWords = claimKeywords(requirement);
   if (claimWords.size === 0) return false;
   const quoteWords = claimKeywords(quote);
@@ -684,17 +861,44 @@ function claimIsSupportedByQuote(requirement: string, quote: string): boolean {
   const quoteIsNegative = ["not", "no", "never", "without"].some((word) =>
     quoteWords.has(word)
   );
-  if (claimIsNegative !== quoteIsNegative) return false;
+  if (claimIsNegative !== quoteIsNegative || isNegative(requirement) !== isNegative(quote)) return false;
+  if (!factualValuesSupported(requirement, quote)) return false;
   const overlap = [...claimWords].filter((word) => quoteWords.has(word)).length;
   return overlap / claimWords.size >= 0.75;
+}
+
+const COORDINATED_ACTION = /^(?:create|register|sign up|log in|browse|search|filter|view|add|remove|update|delete|manage|book|reserve|checkout|check out|pay|purchase|complete|send|receive|notify|track|export|import|upload|download|integrate|recommend|calculate|display|show|support|allow|enable|provide|process|apply)\b/i;
+
+/** Recover an exact source span for a coordinated action whose short quote
+ * omitted the shared actor. Require the reconstructed clause to match the
+ * claim, including its actor, modality and factual values; never invent a quote. */
+function findCoordinatedRequirementEvidence(requirement: string, source: string): { requirement: string; evidenceQuote: string } | null {
+  const spans = source.match(/[^.!?]+(?:[.!?]+|$)/g) ?? [source];
+  const normalizedClause = (value: string) => normalizeForComparison(value).replace(/[.!?;,]+$/, "");
+  for (const span of spans) {
+    const evidenceQuote = span.trim();
+    const collapsed = evidenceQuote.replace(/\s+/g, " ");
+    const modal = collapsed.match(/^(.{1,100}?\b(?:can|could|may|must|should|will|shall)\s+)(.+)$/i);
+    if (!modal) continue;
+    const clauses = modal[2].split(/,\s*(?:and\s+)?|\s+and\s+/i).map((clause) => clause.trim()).filter(Boolean);
+    if (clauses.length < 2 || clauses.some((clause) => !COORDINATED_ACTION.test(clause))) continue;
+    const faithful = preserveSourceModality(requirement, evidenceQuote);
+    if (clauses.some((clause) => normalizedClause(modal[1] + clause) === normalizedClause(faithful)) &&
+        factualValuesSupported(faithful, evidenceQuote) && isNegative(faithful) === isNegative(evidenceQuote)) {
+      return { requirement: faithful, evidenceQuote };
+    }
+  }
+  return null;
 }
 
 function findSupportingRequirementEvidence(
   requirement: string,
   originalRequest: string
 ): { requirement: string; evidenceQuote: string } | null {
+  const coordinated = findCoordinatedRequirementEvidence(requirement, originalRequest);
+  if (coordinated) return coordinated;
   const sourceSegments =
-    originalRequest.match(/[^.!?\n]+(?:[.!?]+|$)/g) ?? [originalRequest];
+    originalRequest.match(/[^.!?\n]+(?:[.!?]+|(?=\n)|$)/g) ?? [originalRequest];
   for (const segment of sourceSegments) {
     const evidenceQuote = segment.trim();
     if (!evidenceQuote) continue;
@@ -793,7 +997,7 @@ function preserveSourceModality(requirement: string, quote: string): string {
   );
 }
 
-const CONCRETE_ACTION_PATTERN = /\b(can|must|allow|enable|support|provide|display|show|view|book|reserve|pay|purchase|manage|create|edit|delete|upload|download|search|filter|send|receive|track|export|import|integrate|notify|register|login|log in|sign in|consume|use|reduce|lower|decrease|cut|save|conserve)\b/i;
+const CONCRETE_ACTION_PATTERN = /\b(allow|enable|support|provide|display|show|view|book|reserve|pay|purchase|manage|create|edit|delete|upload|download|search|filter|send|receive|track|export|import|integrate|notify|register|login|log in|sign in|consume|use|reduce|lower|decrease|cut|save|conserve|control|monitor|detect|classify|measure|process|record|display)\b/i;
 
 const MEASURABLE_INTENT_RULES: {
   pattern: RegExp;
@@ -903,6 +1107,9 @@ export function verifyQuoteInRequest(
     };
   }
 
+  const recovered = findTypoTolerantQuote(cleanedQuote, originalRequest);
+  if (recovered) return { verified: true, matchStatus: "normalized", cleanedQuote: recovered };
+
   const semanticMatch = findSupportingRequirementEvidence(
     cleanedQuote,
     originalRequest
@@ -978,7 +1185,10 @@ function normalizeWithSourceRanges(text: string): {
  * Safely parses raw model output (handling accidental markdown fences or
  * surrounding text) and validates it against AiBriefResponseSchema.
  */
-export function parseAndValidateAiResponse(rawText: string): ParseAiResponseResult {
+export function parseAndValidateAiResponse(
+  rawText: string,
+  originalRequest = ""
+): ParseAiResponseResult {
   const trimmed = rawText.trim();
   if (!trimmed) {
     return {
@@ -1020,7 +1230,9 @@ export function parseAndValidateAiResponse(rawText: string): ParseAiResponseResu
     }
   }
 
-  const validation = AiBriefResponseSchema.safeParse(parsedJson);
+  const validation = AiBriefResponseSchema.safeParse(
+    normalizeAiResponse(parsedJson, originalRequest)
+  );
   if (!validation.success) {
     const issues = validation.error.issues.map((issue) => {
       const path = issue.path.length > 0 ? issue.path.join(".") : "root";
@@ -1054,6 +1266,9 @@ function isActionableQuestion(question: string): boolean {
 }
 
 const QUESTION_TOPIC_PATTERNS: Record<string, RegExp> = {
+  "mobile-platform": /\b(?:mobile platforms?|android or ios|android and ios)\b/i,
+  "mobile-offline": /\b(?:offline|synchroniz\w*|connectivity returns)\b/i,
+  "ml-hosting": /\b(?:model inference|model hosting|inference hosting|inference deployment)\b/i,
   timeline: /\b(?:timeline|deadline|date|milestone|delivery date)\b/i,
   budget: /\b(?:budget|cost|price|funding|billing)\b/i,
   authentication: /\b(?:authentication|sign[- ]?in|login|user roles|access method)\b/i,
@@ -1061,7 +1276,9 @@ const QUESTION_TOPIC_PATTERNS: Record<string, RegExp> = {
   deployment: /\b(?:hosting|hosted|deployment|deploy|cloud platform)\b/i,
   "design-assets": /\b(?:design files|figma|brand|content|copy)\b/i,
   "admin-tools": /\b(?:administrator|admin|management tools)\b/i,
-  "payment-provider": /\b(?:payment provider|payment processor|payment gateway|checkout provider)\b/i,
+  "payment-provider": /\b(?:payment providers?|payment processors?|payment gateways?|payment systems?|checkout providers?)\b/i,
+  "notification-method": /\b(?:notification|reminder|alert)s?\s+(?:delivery\s+)?(?:methods?|channels?|mechanisms?|medium|types?)\b/i,
+  "app-store-release": /\b(?:app[- ]store\s+(?:release|submission|publishing|publication|process)|google play(?: store)?\s+(?:release|submission|publishing|publication|submission process)|play store\s+(?:release|submission|publishing|publication))\b/i,
   dataset: /\b(?:dataset|data source|training data|training corpus)\b/i,
   "model-architecture": /\b(?:model architecture|model selection|classifier|algorithm)\b/i,
   "ml-training": /\b(?:training approach|training strategy|training method|fine[- ]?tun|train(?:ing)? from scratch|train the model)\b/i,
@@ -1090,14 +1307,19 @@ const QUESTION_TOPIC_PATTERNS: Record<string, RegExp> = {
 };
 
 const ANSWERED_QUESTION_PATTERNS: Record<string, RegExp> = {
+  "mobile-platform": /\b(?:android|ios|iphone|ipad)\b/i,
+  "mobile-offline": /\b(?:offline[- ]only|offline[- ]first|online[- ]only|works offline|no offline (?:support|mode)|syncs when online|requires an internet connection)\b/i,
+  "ml-hosting": /\b(?:on-device inference|edge inference|local inference|cloud inference|model hosted on|self-hosted model)\b/i,
   timeline: /\b(?:\d+\s*(?:days?|weeks?|months?)|q[1-4]|january|february|march|april|may|june|july|august|september|october|november|december|20\d{2})\b/i,
-  budget: /(?:[$€£]\s*\d|\b\d[\d,]*(?:\.\d+)?\s*(?:usd|eur|gbp|dollars?|euros?|pounds?)\b)/i,
+  budget: /(?:[$€£₹]\s*\d|\b(?:inr|rs\.?)\s*\d|\b\d[\d,]*(?:\.\d+)?\s*(?:usd|eur|gbp|inr|rupees?|dollars?|euros?|pounds?)\b)/i,
   authentication: /\b(?:oauth|sso|saml|password|magic link|email sign[- ]?in|google sign[- ]?in|apple sign[- ]?in)\b/i,
   database: /\b(?:postgres(?:ql)?|mysql|sqlite|mongo(?:db)?|supabase|firebase|firestore|dynamodb)\b/i,
   deployment: /\b(?:vercel|aws|azure|gcp|heroku|netlify|self[- ]hosted)\b/i,
   "design-assets": /\b(?:figma|brand guidelines|design files|final copy|content ready)\b/i,
   "admin-tools": /\b(?:admins?|administrators?)\s+(?:can|will|manage|edit|create|delete|approve)\b/i,
-  "payment-provider": /\b(?:stripe|paypal|square|adyen|payment processor|payment gateway)\b/i,
+  "payment-provider": /\b(?:stripe|paypal|square|adyen|razorpay|cashfree|paytm|phonepe)\b/i,
+  "notification-method": /\b(?:(?:push|sms|email|whatsapp)\s+(?:notifications?|reminders?|alerts?)|(?:notifications?|reminders?|alerts?).{0,18}\bvia\s+(?:push|sms|email|whatsapp))\b/i,
+  "app-store-release": /\b(?:client|team|developer|agency)\s+(?:will|must|shall|should)\s+(?:publish|submit|release)\b/i,
   dataset: /\b(?:dataset|data set|training data|training corpus|data source|kaggle|hugging ?face)\b/i,
   "model-architecture": /\b(?:bert|transformer|random forest|neural network|model architecture|classifier)\b/i,
   "ml-training": /\b(?:fine[- ]?tun\w*|pretrained|train(?:ed|ing)? (?:the )?model from scratch)\b/i,
@@ -1105,7 +1327,7 @@ const ANSWERED_QUESTION_PATTERNS: Record<string, RegExp> = {
   "ml-accuracy": /\b\d+(?:\.\d+)?\s*%/i,
   "ml-explainability": /\b(?:explainab\w*|interpretab\w*|confidence score|reason codes)\b/i,
   "ios-support": /\b(?:ios|iphone|ipad|apple app store)\b/i,
-  "notification-threshold": /\b(?:\d+(?:\.\d+)?\s*%|threshold|minimum attendance|at least \d+)\b/i,
+  "notification-threshold": /(?:\b\d+(?:\.\d+)?\s*%|\bat least\s+\d+\b|\bthreshold\s*(?:is|of|:)\s*\d+\b)/i,
   "mobile-reports": /\b(?:report fields|report format|export columns|report specifications)\b/i,
   "iot-components": /\b(?:arduino|esp32|raspberry pi|microcontroller|controller board)\b/i,
   "iot-sensors": /\b(?:sensor types?|sensor placement|where to place sensors?|(?:motion|temperature|humidity|door|light|soil) sensors? (?:installed|placed|located|mounted) (?:at|in|on|near))\b/i,
@@ -1129,6 +1351,9 @@ const DETERMINISTIC_QUESTION_TEMPLATES: Record<
   string,
   { question: string; category: string }
 > = {
+  "mobile-platform": { question: "Which mobile platforms should the first release support (Android, iOS, or both)?", category: "Scope" },
+  "mobile-offline": { question: "Which mobile actions must work offline, and how should data synchronize when connectivity returns?", category: "Technical" },
+  "ml-hosting": { question: "Where should model inference run (on-device, private server, or hosted infrastructure)?", category: "Technical" },
   timeline: {
     question: "What is the target date or milestone for this project?",
     category: "Timeline",
@@ -1166,6 +1391,8 @@ const DETERMINISTIC_QUESTION_TEMPLATES: Record<
     question: "Which payment provider should the online store use?",
     category: "Technical",
   },
+  "notification-method": { question: "Which notification method should be used (push, SMS, email, or another channel)?", category: "Scope" },
+  "app-store-release": { question: "Who will handle app-store release and submission assets?", category: "Scope" },
   dataset: {
     question: "Which dataset or data sources should be used for training?",
     category: "Technical",
@@ -1264,7 +1491,7 @@ const DETERMINISTIC_QUESTION_TEMPLATES: Record<
   },
 };
 
-function questionKeys(question: string): string[] {
+export function questionKeys(question: string): string[] {
   return Object.entries(QUESTION_TOPIC_PATTERNS)
     .filter(([, pattern]) => pattern.test(question))
     .map(([key]) => key);
@@ -1330,6 +1557,9 @@ function contextAroundMatch(
 }
 
 const CANONICAL_MISSING_TOPICS: Record<string, string> = {
+  "payment-provider": "Payment provider selection",
+  "notification-method": "Notification method",
+  "app-store-release": "App-store release process",
   dataset: "Dataset selection and data sources",
   "model-architecture": "Model selection and architecture",
   "ml-training": "Training and fine-tuning approach",
@@ -1370,7 +1600,7 @@ function deduplicateMissingDecisions(
         )
       : -1;
     if (group === null || existingIndex < 0) {
-      deduplicated.push(item);
+      deduplicated.push(group ? { ...item, questionKey: group } : item);
       continue;
     }
 
@@ -1426,10 +1656,10 @@ function isQuestionRelevantToProjectType(
     ["iot-installation", "iot-safety"].includes(key)
   );
   const isMobileQuestion = keys.some((key) =>
-    ["ios-support", "notification-threshold", "mobile-reports"].includes(key)
+    ["ios-support", "notification-threshold", "mobile-reports", "mobile-platform"].includes(key)
   );
   const isMlQuestion = keys.some((key) =>
-    ["dataset", "model-architecture", "ml-training", "ml-evaluation", "ml-accuracy", "ml-explainability"].includes(key)
+    ["dataset", "model-architecture", "ml-training", "ml-evaluation", "ml-accuracy", "ml-explainability", "ml-hosting"].includes(key)
   );
   const isGeneralProjectQuestion = keys.some((key) =>
     key.startsWith("general-")
@@ -1678,9 +1908,13 @@ export function normalizeClientQuestions(
   for (const gap of missingInfo) {
     const questionKey =
       gap.questionKey ?? questionKeys(gap.topic)[0];
-    if (!questionKey) continue;
-    const template = DETERMINISTIC_QUESTION_TEMPLATES[questionKey];
-    if (!template) continue;
+    const template = questionKey ? DETERMINISTIC_QUESTION_TEMPLATES[questionKey] : undefined;
+    if (!template) {
+      if (!validQuestions.some((item) => questionsAreDuplicates(item.question, gap.topic) || normalizeForComparison(item.question).includes(normalizeForComparison(gap.topic)))) {
+        validQuestions.push({ id: `question-det-${gap.id}`, relatedMissingId: gap.id, questionKey, question: `What should be agreed for ${gap.topic.toLowerCase().replace(/[.!?]+$/, "")}?`, priority: gap.priority, category: "Scope", rationale: gap.whyItMatters });
+      }
+      continue;
+    }
     const question =
       questionKey === "iot-device-quantity" &&
       /\b(?:smart home|home automation)\b/i.test(originalRequest)
@@ -1689,7 +1923,9 @@ export function normalizeClientQuestions(
             (questionKey === "timeline" &&
               hasPartialTimeline(originalRequest))
           ? partialTimelineFollowup(originalRequest)
-          : template.question;
+          : questionKey === "payment-provider" && projectType === "Mobile application"
+            ? "Which payment provider should the application use?"
+            : template.question;
     const isPartialTimelineQuestion =
       questionKey === "timeline-details" ||
       (questionKey === "timeline" && hasPartialTimeline(originalRequest));
@@ -1706,6 +1942,7 @@ export function normalizeClientQuestions(
 
     validQuestions.push({
       id: `question-det-${gap.id}`,
+      relatedMissingId: gap.id, questionKey,
       question,
       priority:
         questionKey === "ios-support" ? "low" : gap.priority,
@@ -1733,6 +1970,14 @@ export function normalizeClientQuestions(
     });
   }
 
+  for (const question of validQuestions) {
+    if (question.relatedMissingId) continue;
+    const matches = missingInfo.filter((gap) => questionKeys(question.question).includes(gap.questionKey ?? "") || questionsAreDuplicates(question.question, gap.topic));
+    if (matches.length === 1) {
+      question.relatedMissingId = matches[0].id;
+      question.questionKey = matches[0].questionKey ?? questionKeys(matches[0].topic)[0];
+    }
+  }
   validQuestions.sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]);
 
   return {
@@ -1750,11 +1995,16 @@ export function normalizeClientQuestions(
 export function verifyAiBrief(
   aiBrief: AiBriefResponse,
   originalRequest: string,
-  projectType: ProjectType = "General software"
+  projectType: ProjectType = "General software",
+  supplementalSources: VerificationSource[] = []
 ): VerifiedProjectBrief {
   const confirmedRequirements: VerifiedRequirement[] = [];
   const flaggedAssumptions: FlaggedAssumption[] = [];
   const warnings: string[] = [];
+  const decisionContext = [
+    originalRequest,
+    ...supplementalSources.map((source) => source.text),
+  ].join("\n");
 
   let verifiedQuotesCount = 0;
   let unverifiedQuotesCount = 0;
@@ -1808,7 +2058,11 @@ export function verifyAiBrief(
 
   aiBrief.confirmedRequirements.forEach((item, index) => {
     const id = item.id || `req-${index + 1}`;
-    const quoteCheck = verifyQuoteInRequest(item.evidenceQuote, originalRequest);
+    const quoteCheck = verifyQuoteAcrossSources(
+      item.evidenceQuote,
+      originalRequest,
+      supplementalSources
+    );
     const proposedRequirement = preserveSourceModality(
       item.requirement,
       quoteCheck.cleanedQuote
@@ -1825,6 +2079,11 @@ export function verifyAiBrief(
     const requirement = supportingEvidence?.requirement ?? proposedRequirement;
     const evidenceQuote =
       supportingEvidence?.evidenceQuote ?? quoteCheck.cleanedQuote;
+    const evidenceSource = directQuoteSupportsClaim
+      ? quoteCheck.sourceKind
+      : supportingEvidence
+        ? "original_request"
+        : undefined;
     const hasSpeculativeLanguage = SPECULATIVE_LANGUAGE_PATTERN.test(
       requirement
     );
@@ -1859,17 +2118,22 @@ export function verifyAiBrief(
       measurableClarification ?? [...attachedClarifications.values()].join(" ");
 
     if (supportingEvidence && !hasSpeculativeLanguage && !vagueOnlyClaim) {
+      if (confirmedRequirements.some((existing) => normalizeForComparison(existing.requirement) === normalizeForComparison(requirement))) return;
       verifiedQuotesCount += 1;
       attachedUnclear.forEach((unclear) => attachedUnclearIds.add(unclear.id));
       confirmedRequirements.push({
-        id,
+        id: confirmedRequirements.some((existing) => existing.id === id) ? `req-dedup-${index + 1}-${id}` : id,
         requirement,
-        category: item.category,
+        category: isSchedulingAvailability(requirement) ? "Functional" : item.category,
         evidenceQuote,
+        ...(evidenceSource ? { evidenceSource } : {}),
         ...(scopeClarification ? { scopeClarification } : {}),
         quoteVerified: true,
-        matchStatus: verifyQuoteInRequest(evidenceQuote, originalRequest)
-          .matchStatus as "exact" | "normalized",
+        matchStatus: verifyQuoteAcrossSources(
+          evidenceQuote,
+          originalRequest,
+          supplementalSources
+        ).matchStatus as "exact" | "normalized",
       });
       return;
     }
@@ -1880,19 +2144,22 @@ export function verifyAiBrief(
       unverifiedQuotesCount += 1;
     }
     if (vagueOnlyClaim) {
+      if (!allUnclearWording.some((unclear) => normalizeForComparison(evidenceQuote).includes(normalizeForComparison(unclear.phrase)))) {
+        allUnclearWording.push({ id: `unclear-vague-${id}`, phrase: evidenceQuote || requirement, quoteVerified: quoteCheck.verified, matchStatus: quoteCheck.matchStatus, issue: "The requirement lacks a concrete scope or measurable target.", clarificationNeeded: "What specific behaviour or target should be agreed?" });
+      }
       return;
     }
     let reason =
-      "No matching quote was found in the original client request, so this cannot be treated as a confirmed requirement.";
+      "No matching quote was found in the supplied source material, so this cannot be treated as a confirmed requirement.";
     if (vagueOnlyClaim) {
       reason =
         "The source wording is too subjective or non-specific to be an actionable confirmed requirement. It is listed under Unclear Wording for clarification.";
     } else if (quoteCheck.verified && !supportingEvidence) {
       reason =
-        "The quote exists in the request, but its key terms do not sufficiently support this claim. The claim may overstate or change what the client actually requested.";
+        "The quote exists in the supplied source material, but its key terms do not sufficiently support this claim. The claim may overstate or change what the client actually requested.";
     } else if (quoteCheck.matchStatus === "missing") {
       reason =
-        "The AI did not provide an evidence quote from the client request; reclassified as an unverified assumption.";
+        "The AI did not provide an evidence quote from the supplied source material; reclassified as an unverified assumption.";
     } else if (hasSpeculativeLanguage) {
       reason =
         "Requirement wording contains speculative or assumed language and was separated from confirmed facts.";
@@ -1903,18 +2170,46 @@ export function verifyAiBrief(
       claim: requirement,
       category: item.category,
       claimedQuote: quoteCheck.cleanedQuote,
+      ...(quoteCheck.sourceKind
+        ? { claimedSource: quoteCheck.sourceKind }
+        : {}),
       reason,
       matchStatus: quoteCheck.matchStatus,
     });
   });
 
+  const conflicts = new Map<number, string[]>();
+  for (let i = 0; i < confirmedRequirements.length; i++) {
+    for (let j = i + 1; j < confirmedRequirements.length; j++) {
+      if (!requirementsConflict(confirmedRequirements[i].requirement, confirmedRequirements[j].requirement)) continue;
+      conflicts.set(i, [...(conflicts.get(i) ?? []), confirmedRequirements[j].requirement]);
+      conflicts.set(j, [...(conflicts.get(j) ?? []), confirmedRequirements[i].requirement]);
+    }
+  }
+  for (let i = confirmedRequirements.length - 1; i >= 0; i--) {
+    const opposing = conflicts.get(i);
+    if (!opposing) continue;
+    const [item] = confirmedRequirements.splice(i, 1);
+    allUnclearWording.push({
+      id: `conflict-${item.id}`, phrase: item.evidenceQuote,
+      quoteVerified: true, matchStatus: item.matchStatus,
+      issue: `Potential conflict with: ${opposing.join("; ")}`,
+      clarificationNeeded: "Which conflicting requirement or value should take precedence?",
+    });
+  }
+  if (conflicts.size) warnings.push(`${conflicts.size} potentially conflicting requirements moved to Unclear Wording for client review.`);
+  const confirmedEvidence = new Set(confirmedRequirements.map((item) => normalizeForComparison(item.evidenceQuote)));
   const unclearWording = allUnclearWording.filter(
-    (item) => !attachedUnclearIds.has(item.id)
+    (item) => !attachedUnclearIds.has(item.id) && !confirmedEvidence.has(normalizeForComparison(item.phrase))
   );
 
   const deliverables: VerifiedDeliverable[] = aiBrief.deliverables.map(
     (item, index) => {
-      const quoteCheck = verifyQuoteInRequest(item.evidenceQuote, originalRequest);
+      const quoteCheck = verifyQuoteAcrossSources(
+        item.evidenceQuote,
+        originalRequest,
+        supplementalSources
+      );
       if (item.evidenceQuote) {
         if (quoteCheck.verified) {
           verifiedQuotesCount += 1;
@@ -1931,7 +2226,11 @@ export function verifyAiBrief(
         : findSupportingSourceQuote(item.title, originalRequest);
       const finalQuote = sourceQuote ?? quoteCheck.cleanedQuote;
       const finalQuoteCheck = finalQuote
-        ? verifyQuoteInRequest(finalQuote, originalRequest)
+        ? verifyQuoteAcrossSources(
+            finalQuote,
+            originalRequest,
+            supplementalSources
+          )
         : quoteCheck;
       if (sourceQuote && sourceQuote !== quoteCheck.cleanedQuote) {
         verifiedQuotesCount += 1;
@@ -1945,6 +2244,9 @@ export function verifyAiBrief(
         title: item.title,
         description: item.description,
         evidenceQuote: finalQuote,
+        ...(finalQuoteCheck.sourceKind
+          ? { evidenceSource: finalQuoteCheck.sourceKind }
+          : {}),
         quoteVerified: finalQuoteCheck.verified,
         matchStatus: finalQuoteCheck.matchStatus,
         source: explicitlyRequested ? "explicit_request" : "ai_suggested",
@@ -1954,7 +2256,7 @@ export function verifyAiBrief(
   );
 
   const missingDecisionResult = detectMissingDecisions(
-    originalRequest,
+    decisionContext,
     aiBrief.missingInformation,
     projectType
   );
@@ -1962,9 +2264,48 @@ export function verifyAiBrief(
   const questionResult = normalizeClientQuestions(
     aiBrief.clientQuestions,
     missingDecisionResult.items,
-    originalRequest,
+    decisionContext,
     projectType
   );
+
+  for (const req of confirmedRequirements.filter((item) => item.scopeClarification)) {
+    const detail = req.scopeClarification!;
+    const existing = questionResult.questions.find((item) => normalizeForComparison(item.question) === normalizeForComparison(detail));
+    if (existing) existing.relatedRequirementId = req.id;
+    else questionResult.questions.push({
+      id: `question-scope-detail-${req.id}`, relatedRequirementId: req.id,
+      question: `For “${req.requirement.slice(0, 240)}”, what should the client specify? ${detail}`.slice(0, 995),
+      priority: "medium", category: "Scope", rationale: "The intent is confirmed but its measurable details remain open.",
+    });
+  }
+  for (const unclear of unclearWording.filter((item) => !item.id.startsWith("conflict-") && item.quoteVerified)) {
+    const existing = questionResult.questions.find((item) =>
+      normalizeForComparison(item.question).includes(normalizeForComparison(unclear.phrase)) ||
+      normalizeForComparison(item.question) === normalizeForComparison(unclear.clarificationNeeded));
+    if (existing) {
+      if (!existing.relatedUnclearId) existing.relatedUnclearId = unclear.id;
+    } else {
+      questionResult.questions.push({
+        id: `question-clarify-${unclear.id}`, relatedUnclearId: unclear.id,
+        question: `For “${unclear.phrase.slice(0, 240)}”, ${unclear.clarificationNeeded.replace(/[.!?]+$/, "").slice(0, 650)}?`,
+        priority: "medium", category: "Scope", rationale: unclear.issue,
+      });
+    }
+  }
+  // Conflict candidates are actionable, even when the model omitted a question.
+  const conflictItems = unclearWording.filter((item) => item.id.startsWith("conflict-"));
+  if (conflictItems.length > 0) {
+    questionResult.questions.unshift({
+      id: "question-resolve-conflicts",
+      question: conflictItems.length === 2
+        ? `Which requirement takes precedence: “${conflictItems[0].phrase.slice(0, 350)}” or “${conflictItems[1].phrase.slice(0, 350)}”?`
+        : "Which of the conflicting requirements listed in Unclear Wording should take precedence?",
+      priority: "high", category: "Scope",
+      rationale: "Conflicting client statements cannot both be treated as confirmed scope.",
+    });
+  }
+
+  questionResult.questions.sort((a,b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]);
 
   if (flaggedAssumptions.length > 0) {
     warnings.push(
@@ -1976,7 +2317,7 @@ export function verifyAiBrief(
 
   if (confirmedRequirements.length === 0 && aiBrief.confirmedRequirements.length > 0) {
     warnings.push(
-      "None of the extracted requirements had verifiable quotes in the request. Review the client input or flagged assumptions carefully."
+      "None of the extracted requirements had verifiable quotes in the supplied source material. Review the client input or flagged assumptions carefully."
     );
   }
 

@@ -195,6 +195,77 @@ describe("parseAndValidateAiResponse", () => {
     const parsed = parseAndValidateAiResponse(JSON.stringify({ projectTitle: "" }));
     expect(parsed.success).toBe(false);
   });
+
+  it("normalizes mixed string and object items without inventing evidence", () => {
+    const request = "Build a clean dashboard and provide monthly reports.";
+    const parsed = parseAndValidateAiResponse(
+      JSON.stringify({
+        projectTitle: "Monthly Reports Dashboard",
+        projectSummary: "A dashboard with monthly reporting.",
+        confirmedRequirements: [
+          "The dashboard should provide exports.",
+          {
+            requirement: "Monthly reports are provided.",
+            evidenceQuote: null,
+          },
+        ],
+        unclearWording: [
+          "clean",
+          "fast",
+          {
+            phrase: "monthly reports",
+            issue: "The reporting interval is unclear.",
+            clarificationNeeded: "Confirm the reporting period.",
+          },
+        ],
+        missingInformation: ["Hosting", null],
+        deliverables: ["Monthly report"],
+        clientQuestions: ["Which reporting period should be used?"],
+      }),
+      request
+    );
+
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.confirmedRequirements[0].evidenceQuote).toBe("");
+      expect(parsed.data.confirmedRequirements[1].evidenceQuote).toBe("");
+      expect(parsed.data.unclearWording.map((item) => item.phrase)).toEqual([
+        "clean",
+        "monthly reports",
+      ]);
+      expect(parsed.data.unclearWording[0].issue).toContain("interpretation");
+      expect(parsed.data.missingInformation[0].topic).toBe("Hosting");
+      expect(parsed.data.deliverables[0].evidenceQuote).toBe("");
+      expect(parsed.data.clientQuestions[0].category).toBe("Scope");
+    }
+  });
+
+  it("normalizes missing and null sections to empty arrays", () => {
+    const parsed = parseAndValidateAiResponse(
+      JSON.stringify({
+        projectTitle: "A Project Brief",
+        projectSummary: "A brief summary.",
+        unclearWording: null,
+        missingInformation: null,
+      })
+    );
+
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.confirmedRequirements).toEqual([]);
+      expect(parsed.data.unclearWording).toEqual([]);
+      expect(parsed.data.missingInformation).toEqual([]);
+      expect(parsed.data.deliverables).toEqual([]);
+      expect(parsed.data.clientQuestions).toEqual([]);
+    }
+  });
+
+  it("does not fabricate missing required top-level fields", () => {
+    const parsed = parseAndValidateAiResponse(
+      JSON.stringify({ confirmedRequirements: [] })
+    );
+    expect(parsed.success).toBe(false);
+  });
 });
 
 describe("verifyAiBrief", () => {

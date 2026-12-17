@@ -1,10 +1,13 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Eraser,
+  FileUp,
   Loader2,
+  Mic,
+  MicOff,
   ShieldCheck,
   Sparkles,
   Wand2,
@@ -13,27 +16,65 @@ import { EXAMPLE_CLIENT_REQUESTS } from "@/lib/examples";
 import {
   AnalyzeApiError,
   AnalyzeApiSuccess,
+  ClientClarification,
   MAX_REQUEST_LENGTH,
   MIN_REQUEST_LENGTH,
-  VerifiedProjectBrief,
   ProjectType,
 } from "@/lib/schemas";
-import { BriefResults } from "./BriefResults";
+import { extractDocumentText } from "@/lib/document-import";
+import { ProjectWorkspace } from "./ProjectWorkspace";
 import { FeaturesAndHowItWorks } from "./FeaturesAndHowItWorks";
 import { Navbar } from "./Navbar";
 
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  0: { transcript: string };
+}
+
+interface SpeechRecognitionEventLike {
+  resultIndex: number;
+  results: ArrayLike<SpeechRecognitionResultLike>;
+}
+
+interface SpeechRecognitionLike {
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort?: () => void;
+}
+
+interface SpeechRecognitionWindow extends Window {
+  SpeechRecognition?: new () => SpeechRecognitionLike;
+  webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+}
+
 export function BriefWorkspace() {
   const [projectRequest, setProjectRequest] = useState("");
+  const [analyzedSource, setAnalyzedSource] = useState("");
   const [projectType, setProjectType] = useState<ProjectType>("General Project");
   const [selectedPresetIndex, setSelectedPresetIndex] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [errorDetails, setErrorDetails] = useState<string[]>([]);
   const [result, setResult] = useState<AnalyzeApiSuccess | null>(null);
 
+  const generationBusy = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const workspaceRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+
+  useEffect(
+    () => () => {
+      recognitionRef.current?.abort?.();
+    },
+    []
+  );
 
   const scrollToWorkspace = () => {
     workspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -64,7 +105,88 @@ export function BriefWorkspace() {
     textareaRef.current?.focus();
   };
 
+  const handleDocumentImport = async (
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+
+    setIsImporting(true);
+    setErrorMessage(null);
+    setErrorCode(null);
+    setErrorDetails([]);
+    try {
+      const importedText = await extractDocumentText(file);
+      setProjectRequest(importedText);
+      textareaRef.current?.focus();
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : "Could not read the selected document."
+      );
+      setErrorCode("DOCUMENT_IMPORT_ERROR");
+    } finally {
+      setIsImporting(false);
+    }
+  };
+
+  const startVoiceRecording = () => {
+    const speechWindow = window as SpeechRecognitionWindow;
+    const Recognition =
+      speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
+    if (!Recognition) {
+      setErrorMessage("Voice input is not supported in this browser.");
+      setErrorCode("VOICE_UNSUPPORTED");
+      return;
+    }
+
+    const recognition = new Recognition();
+    recognitionRef.current = recognition;
+    recognition.onresult = (event) => {
+      const transcript = Array.from(event.results)
+        .slice(event.resultIndex)
+        .filter((result) => result.isFinal)
+        .map((result) => result[0].transcript.trim())
+        .filter(Boolean)
+        .join(" ");
+      if (!transcript) return;
+      setProjectRequest((current) =>
+        `${current}${current.trim() ? " " : ""}${transcript}`.slice(
+          0,
+          MAX_REQUEST_LENGTH
+        )
+      );
+    };
+    recognition.onerror = (event) => {
+      setErrorMessage(
+        event.error === "not-allowed"
+          ? "Microphone permission was denied. Allow microphone access and try again."
+          : `Voice recognition failed (${event.error}).`
+      );
+      setErrorCode("VOICE_RECOGNITION_ERROR");
+    };
+    recognition.onend = () => {
+      recognitionRef.current = null;
+      setIsRecording(false);
+    };
+
+    try {
+      recognition.start();
+      setErrorMessage(null);
+      setErrorCode(null);
+      setErrorDetails([]);
+      setIsRecording(true);
+    } catch {
+      recognitionRef.current = null;
+      setErrorMessage("Unable to start microphone. Check browser permissions and try again.");
+      setErrorCode("VOICE_START_ERROR");
+    }
+  };
+
+  const stopVoiceRecording = () => recognitionRef.current?.stop();
+
   const handleGenerate = async () => {
+    if (generationBusy.current) return;
     const trimmed = projectRequest.trim();
     if (trimmed.length < MIN_REQUEST_LENGTH) {
       setErrorMessage(
@@ -85,6 +207,7 @@ export function BriefWorkspace() {
       return;
     }
 
+    generationBusy.current = true;
     setIsLoading(true);
     setErrorMessage(null);
     setErrorCode(null);
@@ -93,6 +216,7 @@ export function BriefWorkspace() {
     try {
       const response = await fetch("/api/analyze", {
         method: "POST",
+        signal: AbortSignal.timeout(58_000),
         headers: {
           "Content-Type": "application/json",
         },
@@ -114,19 +238,40 @@ export function BriefWorkspace() {
       }
 
       setResult(payload);
-    } catch {
-      setErrorMessage(
-        "Network error while contacting the BriefReady API. Check your connection and try again."
-      );
+      setAnalyzedSource(trimmed);
+    } catch (error) {
+      setErrorMessage(error instanceof Error && error.name === "TimeoutError" ? "Analysis timed out. Your request is unchanged; try again." : "Network error while contacting the BriefReady API. Check your connection and try again.");
       setErrorCode("NETWORK_ERROR");
       setErrorDetails([]);
     } finally {
+      generationBusy.current = false;
       setIsLoading(false);
     }
   };
 
-  const handleUpdateBrief = (updatedBrief: VerifiedProjectBrief) => {
-    setResult((prev) => (prev ? { ...prev, brief: updatedBrief } : null));
+  const handleReanalyze = async (
+    originalRequest: string,
+    selectedProjectType: ProjectType,
+    clarifications: ClientClarification[]
+  ): Promise<AnalyzeApiSuccess> => {
+    const response = await fetch("/api/analyze", {
+      method: "POST",
+      signal: AbortSignal.timeout(58_000),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        projectRequest: originalRequest,
+        projectType: selectedProjectType,
+        clarifications,
+      }),
+    });
+    const payload = (await response.json()) as
+      | AnalyzeApiSuccess
+      | AnalyzeApiError;
+    if (!response.ok || !("brief" in payload)) {
+      const apiError = payload as AnalyzeApiError;
+      throw new Error(apiError.error || "Unable to reanalyze the project brief.");
+    }
+    return payload;
   };
 
   const charCount = projectRequest.length;
@@ -188,7 +333,7 @@ export function BriefWorkspace() {
                   </label>
                   <p className="mt-0.5 text-xs text-slate-400">
                     Paste the client&apos;s raw message exactly as received so
-                    our verifier can check every supporting quote.
+                    our verifier can check every supporting quote. No account required. Your text is sent to the server AI for analysis.
                   </p>
                 </div>
 
@@ -200,7 +345,7 @@ export function BriefWorkspace() {
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-violet-500/35 bg-violet-500/15 px-3 py-1.5 text-xs font-medium text-violet-200 transition-colors hover:bg-violet-500/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <Wand2 className="h-3.5 w-3.5 text-violet-300" />
-                    Example Request
+                    Try sample request
                   </button>
 
                   {projectRequest.length > 0 && (
@@ -385,17 +530,51 @@ export function BriefWorkspace() {
             </div>
           )}
 
-          {/* Results Display */}
-          {result && !isLoading && (
-            <BriefResults
-              brief={result.brief}
-              meta={result.meta}
-              originalRequest={projectRequest}
-              isRegenerating={isLoading}
-              onUpdateBrief={handleUpdateBrief}
-              onRegenerate={handleGenerate}
+          <div className="my-4 flex flex-wrap items-center gap-3 text-sm text-slate-200">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".txt,.md,.pdf,.docx,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              onChange={handleDocumentImport}
+              className="sr-only"
+              aria-label="Import a TXT, Markdown, PDF, or DOCX document"
             />
-          )}
+            <button
+              type="button"
+              className="inline-flex items-center gap-2 rounded-lg border border-white/20 px-3 py-2 text-xs hover:bg-white/[0.05] disabled:opacity-50"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isImporting || isLoading}
+            >
+              {isImporting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <FileUp className="h-4 w-4" />
+              )}
+              {isImporting ? "Extracting document…" : "Import TXT / MD / PDF / DOCX"}
+            </button>
+            <button
+              type="button"
+              className="inline-flex items-center gap-2 rounded-lg border border-white/20 px-3 py-2 text-xs hover:bg-white/[0.05] disabled:opacity-50"
+              onClick={isRecording ? stopVoiceRecording : startVoiceRecording}
+              disabled={isLoading || isImporting}
+            >
+              {isRecording ? (
+                <MicOff className="h-4 w-4 text-rose-300" />
+              ) : (
+                <Mic className="h-4 w-4" />
+              )}
+              {isRecording ? "Stop voice input" : "Start voice input"}
+            </button>
+            <span aria-live="polite" className="text-xs text-slate-500">
+              Files up to 5 MB; scanned PDF OCR is unsupported.
+              {isRecording ? " Listening…" : ""}
+            </span>
+          </div>
+          <ProjectWorkspace
+            initialResult={result && !isLoading ? result : null}
+            initialSource={analyzedSource}
+            onReanalyze={handleReanalyze}
+          />
         </section>
 
         <FeaturesAndHowItWorks onGetStarted={scrollToWorkspace} />

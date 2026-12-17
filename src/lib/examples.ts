@@ -20,4 +20,24 @@ export const EXAMPLE_CLIENT_REQUESTS: ExampleRequestPreset[] = [
     label: "Agency Operations Dashboard",
     text: `We're a 12-person marketing agency drowning in spreadsheets. We want an internal app to track client campaigns, store deliverables, and send clients a clean weekly status link without giving them full access to our internal notes. It should support notifications, file uploads, and exportable reports. Budget is flexible for the right partner—just want it solid and easy to maintain.`,
   },
+  {
+    id: "mobile-attendance",
+    label: "Mobile Attendance App",
+    text: "We need an Android app for students to view attendance and receive notifications when it falls below 75%. Teachers should mark attendance and export reports. The database and report format are not decided.",
+  },
+  {
+    id: "ai-classifier",
+    label: "AI News Classifier",
+    text: "Create a machine learning application that accepts a news article or URL and predicts whether the news is real or fake. Show a confidence score and explanation. We have not chosen a dataset, model architecture, accuracy target or inference hosting.",
+  },
+  {
+    id: "iot-field",
+    label: "IoT Farm Monitoring",
+    text: "Build an IoT project for agriculture to monitor soil conditions and send alerts when moisture is low. Use sensors to read data every 15 minutes. We have not selected the controller board, power source, or connectivity technology.",
+  },
+  {
+    id: "community-event",
+    label: "Community Workshop",
+    text: "Plan a community workshop for 50 participants about sustainability. Include group activities and printed certificates. Our budget is not decided, and we still need to select a venue and agree on success criteria.",
+  },
 ];

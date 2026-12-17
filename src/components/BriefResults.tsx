@@ -25,7 +25,12 @@ import {
   formatCompleteBriefAsMarkdown,
   formatSectionAsMarkdown,
 } from "@/lib/brief-formatter";
-import { PriorityLevel, ProjectType, VerifiedProjectBrief } from "@/lib/schemas";
+import {
+  PriorityLevel,
+  ProjectType,
+  VerificationSource,
+  VerifiedProjectBrief,
+} from "@/lib/schemas";
 import { getProjectTypeChecklist } from "@/lib/project-type";
 
 interface BriefResultsProps {
@@ -36,9 +41,11 @@ interface BriefResultsProps {
     projectType: ProjectType;
   };
   originalRequest: string;
+  supplementalSources?: VerificationSource[];
   isRegenerating: boolean;
   onUpdateBrief: (updated: VerifiedProjectBrief) => void;
   onRegenerate: () => void;
+  onApplyAnswer?: (questionId: string, answer: string, resolve: boolean) => boolean;
 }
 
 const SECTION_TABS: {
@@ -136,9 +143,11 @@ export function BriefResults({
   brief,
   meta,
   originalRequest,
+  supplementalSources = [],
   isRegenerating,
   onUpdateBrief,
   onRegenerate,
+  onApplyAnswer,
 }: BriefResultsProps) {
   const [activeTab, setActiveTab] = useState<BriefSectionKey>("confirmed");
   const [viewMode, setViewMode] = useState<"tabs" | "all">("tabs");
@@ -146,21 +155,22 @@ export function BriefResults({
   const [editingHeader, setEditingHeader] = useState(false);
   const [editedIds, setEditedIds] = useState<Set<string>>(new Set());
   const [selectedEvidence, setSelectedEvidence] = useState<string | null>(null);
+  const [answerDrafts, setAnswerDrafts] = useState<Record<string,string>>({});
 
   const markEdited = (id: string) =>
     setEditedIds((current) => new Set(current).add(id));
 
-  const renderSourceText = () => {
-    if (!selectedEvidence) return originalRequest;
-    const index = originalRequest.toLowerCase().indexOf(selectedEvidence.toLowerCase());
-    if (index < 0) return originalRequest;
+  const renderSourceText = (sourceText: string) => {
+    if (!selectedEvidence) return sourceText;
+    const index = sourceText.toLowerCase().indexOf(selectedEvidence.toLowerCase());
+    if (index < 0) return sourceText;
     return (
       <>
-        {originalRequest.slice(0, index)}
+        {sourceText.slice(0, index)}
         <mark className="rounded bg-amber-300/30 px-0.5 text-amber-100 ring-1 ring-amber-300/50">
-          {originalRequest.slice(index, index + selectedEvidence.length)}
+          {sourceText.slice(index, index + selectedEvidence.length)}
         </mark>
-        {originalRequest.slice(index + selectedEvidence.length)}
+        {sourceText.slice(index + selectedEvidence.length)}
       </>
     );
   };
@@ -223,7 +233,13 @@ export function BriefResults({
     onUpdateBrief({
       ...brief,
       confirmedRequirements: brief.confirmedRequirements.map((item) =>
-        item.id === id ? { ...item, requirement } : item
+        item.id === id
+          ? {
+              ...item,
+              userSuggestedWording:
+                requirement === item.requirement ? undefined : requirement,
+            }
+          : item
       ),
     });
   };
@@ -236,7 +252,15 @@ export function BriefResults({
     onUpdateBrief({
       ...brief,
       unclearWording: brief.unclearWording.map((item) =>
-        item.id === id ? { ...item, clarificationNeeded } : item
+        item.id === id
+          ? {
+              ...item,
+              userSuggestedClarification:
+                clarificationNeeded === item.clarificationNeeded
+                  ? undefined
+                  : clarificationNeeded,
+            }
+          : item
       ),
     });
   };
@@ -246,7 +270,15 @@ export function BriefResults({
     onUpdateBrief({
       ...brief,
       missingInformation: brief.missingInformation.map((item) =>
-        item.id === id ? { ...item, suggestedDecision } : item
+        item.id === id
+          ? {
+              ...item,
+              userSuggestedDecision:
+                suggestedDecision === item.suggestedDecision
+                  ? undefined
+                  : suggestedDecision,
+            }
+          : item
       ),
     });
   };
@@ -260,7 +292,17 @@ export function BriefResults({
     onUpdateBrief({
       ...brief,
       deliverables: brief.deliverables.map((item) =>
-        item.id === id ? { ...item, [field]: value } : item
+        item.id === id
+          ? item.source === "explicit_request"
+            ? {
+                ...item,
+                [field === "title"
+                  ? "userSuggestedTitle"
+                  : "userSuggestedDescription"]:
+                  value === item[field] ? undefined : value,
+              }
+            : { ...item, [field]: value }
+          : item
       ),
     });
   };
@@ -270,7 +312,13 @@ export function BriefResults({
     onUpdateBrief({
       ...brief,
       clientQuestions: brief.clientQuestions.map((item) =>
-        item.id === id ? { ...item, question } : item
+        item.id === id
+          ? {
+              ...item,
+              userSuggestedQuestion:
+                question === item.question ? undefined : question,
+            }
+          : item
       ),
     });
   };
@@ -294,7 +342,18 @@ export function BriefResults({
             <h3 className="text-sm font-semibold text-white">Original client request</h3>
             <span className="text-[10px] uppercase tracking-wider text-slate-500">Source</span>
           </div>
-          <p className="whitespace-pre-wrap text-xs leading-6 text-slate-300">{renderSourceText()}</p>
+          <p className="whitespace-pre-wrap text-xs leading-6 text-slate-300">{renderSourceText(originalRequest)}</p>
+          {supplementalSources.length > 0 && (
+            <div className="mt-4 space-y-3 border-t border-white/[0.07] pt-4">
+              <h4 className="text-xs font-semibold text-slate-200">Client clarification sources</h4>
+              {supplementalSources.map((source) => (
+                <div key={source.id} className="rounded-lg border border-emerald-500/15 bg-emerald-500/[0.04] p-3">
+                  <p className="mb-1 text-[10px] font-medium text-emerald-200">{source.label}</p>
+                  <p className="whitespace-pre-wrap text-xs leading-5 text-slate-300">{renderSourceText(source.text)}</p>
+                </div>
+              ))}
+            </div>
+          )}
           {selectedEvidence && (
             <button type="button" onClick={() => setSelectedEvidence(null)} className="mt-3 text-xs text-violet-300 hover:text-white">
               Clear highlight
@@ -548,8 +607,7 @@ export function BriefResults({
                 Confirmed Requirements
               </h3>
               <p className="mt-1 text-xs text-slate-400">
-                Only requirements backed by verified quotes from the original
-                request appear here. Click any requirement text to edit.
+                Requirements trace to the original request or an explicitly confirmed client answer. Edit wording without changing the verified source.
               </p>
             </div>
             <CopyButton
@@ -580,22 +638,38 @@ export function BriefResults({
                     <span className="rounded-md border border-blue-500/25 bg-blue-500/10 px-2.5 py-0.5 text-[11px] font-medium text-blue-300">
                       {req.category}
                     </span>
-                    {editedIds.has(req.id) && <span className="rounded-full border border-violet-400/30 bg-violet-400/10 px-2 py-0.5 text-[10px] text-violet-200">Added by you</span>}
+                    {req.evidenceSource === "client_clarification" && (
+                      <span className="rounded-full border border-violet-400/30 bg-violet-400/10 px-2 py-0.5 text-[10px] text-violet-200">Added by you · Client clarification</span>
+                    )}
+                    {req.userSuggestedWording !== undefined ? (
+                      <span className="rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[10px] text-amber-200">
+                        Your wording suggestion · not source-verified
+                      </span>
+                    ) : editedIds.has(req.id) ? (
+                      <span className="rounded-full border border-violet-400/30 bg-violet-400/10 px-2 py-0.5 text-[10px] text-violet-200">
+                        Added by you
+                      </span>
+                    ) : null}
                     <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
                       <CheckCircle2 className="h-3 w-3" />
-                      Quote Verified ({req.matchStatus})
+                      {req.evidenceSource === "client_clarification" ? "Client answer" : "Original wording"} quote verified ({req.matchStatus})
                     </span>
                   </div>
 
                   <textarea
-                    aria-label={`Edit requirement ${req.id}`}
+                    aria-label={`Suggest wording for requirement ${req.id}`}
                     rows={2}
-                    value={req.requirement}
+                    value={req.userSuggestedWording ?? req.requirement}
                     onChange={(e) =>
                       updateRequirementText(req.id, e.target.value)
                     }
                     className="mt-3 w-full resize-y rounded-lg border border-transparent bg-transparent px-1 py-1 text-sm font-medium text-white transition-colors hover:border-white/10 focus:border-violet-500/60 focus:bg-[#070b14] focus:px-2.5 focus:outline-none"
                   />
+                  {req.userSuggestedWording !== undefined && (
+                    <p className="mt-1 text-[11px] text-amber-200">
+                      This is your proposed wording. The source-verified client requirement remains unchanged.
+                    </p>
+                  )}
 
                   <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-xs text-slate-300">
                     <Quote className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-400" />
@@ -603,6 +677,7 @@ export function BriefResults({
                       &ldquo;{req.evidenceQuote}&rdquo;
                     </button>
                   </div>
+                  {req.clarificationQuestion && <p className="mt-2 text-xs text-violet-200">Resolved: {req.clarificationQuestion}</p>}
                   {req.scopeClarification && (
                     <p className="mt-2.5 rounded-lg border border-amber-500/20 bg-amber-500/[0.05] px-3 py-2 text-xs text-amber-200">
                       <span className="font-semibold">Scope detail to confirm: </span>
@@ -698,7 +773,15 @@ export function BriefResults({
                   key={item.id}
                   className="rounded-xl border border-white/[0.08] bg-[#0a101d] p-4 transition-colors hover:border-amber-500/25"
                 >
-                  {editedIds.has(item.id) && <span className="mb-2 inline-flex rounded-full border border-violet-400/30 bg-violet-400/10 px-2 py-0.5 text-[10px] text-violet-200">Added by you</span>}
+                  {item.userSuggestedClarification !== undefined ? (
+                    <span className="mb-2 inline-flex rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[10px] text-amber-200">
+                      Your clarification suggestion
+                    </span>
+                  ) : editedIds.has(item.id) ? (
+                    <span className="mb-2 inline-flex rounded-full border border-violet-400/30 bg-violet-400/10 px-2 py-0.5 text-[10px] text-violet-200">
+                      Added by you
+                    </span>
+                  ) : null}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-1 text-xs font-semibold text-amber-200">
                       &ldquo;{item.phrase}&rdquo;
@@ -733,7 +816,10 @@ export function BriefResults({
                     <textarea
                       id={`clarify-${item.id}`}
                       rows={2}
-                      value={item.clarificationNeeded}
+                      value={
+                        item.userSuggestedClarification ??
+                        item.clarificationNeeded
+                      }
                       onChange={(e) =>
                         updateUnclearClarification(item.id, e.target.value)
                       }
@@ -781,7 +867,15 @@ export function BriefResults({
                   key={item.id}
                   className="rounded-xl border border-white/[0.08] bg-[#0a101d] p-4 transition-colors hover:border-violet-500/25"
                 >
-                  {editedIds.has(item.id) && <span className="mb-2 inline-flex rounded-full border border-violet-400/30 bg-violet-400/10 px-2 py-0.5 text-[10px] text-violet-200">Added by you</span>}
+                  {item.userSuggestedDecision !== undefined ? (
+                    <span className="mb-2 inline-flex rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[10px] text-amber-200">
+                      Your decision suggestion
+                    </span>
+                  ) : editedIds.has(item.id) ? (
+                    <span className="mb-2 inline-flex rounded-full border border-violet-400/30 bg-violet-400/10 px-2 py-0.5 text-[10px] text-violet-200">
+                      Added by you
+                    </span>
+                  ) : null}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <PriorityBadge priority={item.priority} />
@@ -819,7 +913,7 @@ export function BriefResults({
                     <textarea
                       id={`decision-${item.id}`}
                       rows={2}
-                      value={item.suggestedDecision}
+                      value={item.userSuggestedDecision ?? item.suggestedDecision}
                       onChange={(e) =>
                         updateMissingDecision(item.id, e.target.value)
                       }
@@ -878,6 +972,15 @@ export function BriefResults({
             </div>
           )}
 
+          {brief.confirmedRequirements.some((item) => item.clarificationQuestion) && (
+            <div className="mt-4 rounded-xl border border-emerald-500/25 p-3">
+              <h4 className="text-sm font-semibold text-emerald-200">Clarified scope decisions</h4>
+              <p className="text-xs text-slate-400">These decisions are confirmed, not completed development tasks.</p>
+              {brief.confirmedRequirements.filter((item) => item.clarificationQuestion).map((item) =>
+                <div key={item.id} className="mt-3 flex gap-2 text-sm text-slate-200"><CheckSquare className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300"/><div><p>{item.clarificationQuestion}</p><p className="text-xs text-slate-400">{item.requirement}</p></div></div>
+              )}
+            </div>
+          )}
           {brief.deliverables.length === 0 ? (
             <div className="mt-5 rounded-xl border border-dashed border-white/10 bg-white/[0.02] p-6 text-center text-sm text-slate-400">
               No deliverables were generated for this request.
@@ -893,7 +996,17 @@ export function BriefResults({
                       : "border-white/[0.08] bg-[#0a101d] hover:border-blue-500/25"
                   }`}
                 >
-                  {editedIds.has(item.id) && <span className="mb-2 inline-flex rounded-full border border-violet-400/30 bg-violet-400/10 px-2 py-0.5 text-[10px] text-violet-200">Added by you</span>}
+                  {item.source === "explicit_request" &&
+                  (item.userSuggestedTitle !== undefined ||
+                    item.userSuggestedDescription !== undefined) ? (
+                    <span className="mb-2 inline-flex rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[10px] text-amber-200">
+                      Your wording suggestion · not source-verified
+                    </span>
+                  ) : editedIds.has(item.id) ? (
+                    <span className="mb-2 inline-flex rounded-full border border-violet-400/30 bg-violet-400/10 px-2 py-0.5 text-[10px] text-violet-200">
+                      Added by you
+                    </span>
+                  ) : null}
                   <div className="flex items-start gap-3">
                     <button
                       type="button"
@@ -918,7 +1031,7 @@ export function BriefResults({
                         <input
                           type="text"
                           aria-label={`Edit deliverable title ${item.id}`}
-                          value={item.title}
+                          value={item.userSuggestedTitle ?? item.title}
                           onChange={(e) =>
                             updateDeliverableField(
                               item.id,
@@ -949,7 +1062,7 @@ export function BriefResults({
                       <textarea
                         aria-label={`Edit deliverable description ${item.id}`}
                         rows={2}
-                        value={item.description}
+                        value={item.userSuggestedDescription ?? item.description}
                         onChange={(e) =>
                           updateDeliverableField(
                             item.id,
@@ -1002,7 +1115,7 @@ export function BriefResults({
 
           {brief.clientQuestions.length === 0 ? (
             <div className="mt-5 rounded-xl border border-dashed border-white/10 bg-white/[0.02] p-6 text-center text-sm text-slate-400">
-              No client questions were generated.
+              No open client questions. Review confirmed scope or export your brief.
             </div>
           ) : (
             <div className="mt-5 space-y-3.5">
@@ -1011,7 +1124,15 @@ export function BriefResults({
                   key={item.id}
                   className="rounded-xl border border-white/[0.08] bg-[#0a101d] p-4 transition-colors hover:border-cyan-500/25"
                 >
-                  {editedIds.has(item.id) && <span className="mb-2 inline-flex rounded-full border border-violet-400/30 bg-violet-400/10 px-2 py-0.5 text-[10px] text-violet-200">Added by you</span>}
+                  {item.userSuggestedQuestion !== undefined ? (
+                    <span className="mb-2 inline-flex rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[10px] text-amber-200">
+                      Your question suggestion
+                    </span>
+                  ) : editedIds.has(item.id) ? (
+                    <span className="mb-2 inline-flex rounded-full border border-violet-400/30 bg-violet-400/10 px-2 py-0.5 text-[10px] text-violet-200">
+                      Added by you
+                    </span>
+                  ) : null}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <span className="font-mono text-xs font-semibold text-slate-400">
@@ -1027,7 +1148,7 @@ export function BriefResults({
                   <textarea
                     aria-label={`Edit question ${idx + 1}`}
                     rows={2}
-                    value={item.question}
+                    value={item.userSuggestedQuestion ?? item.question}
                     onChange={(e) =>
                       updateQuestionText(item.id, e.target.value)
                     }
@@ -1040,6 +1161,21 @@ export function BriefResults({
                     </span>
                     {item.rationale}
                   </p>
+                  {onApplyAnswer && (
+                    <div className="mt-3 space-y-2 border-t border-white/10 pt-3">
+                      <label className="text-xs font-medium text-slate-300" htmlFor={`answer-${item.id}`}>Client answer</label>
+                      <textarea id={`answer-${item.id}`} rows={2} maxLength={2000} value={answerDrafts[item.id] ?? ""} onChange={(event) => setAnswerDrafts((old) => ({...old, [item.id]: event.target.value}))}
+                        placeholder="Enter what the client actually confirmed…" className="w-full rounded-lg border border-white/10 bg-[#070b14] px-3 py-2 text-sm text-white"/>
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" disabled={!answerDrafts[item.id]?.trim() || isRegenerating} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-40" onClick={() => {
+                          if (onApplyAnswer(item.id, answerDrafts[item.id] ?? "", true)) setAnswerDrafts((old) => ({...old, [item.id]: ""}));
+                        }}>Confirm answer &amp; update brief</button>
+                        <button type="button" disabled={!answerDrafts[item.id]?.trim() || isRegenerating} className="rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-200 disabled:opacity-40" onClick={() => {
+                          if (onApplyAnswer(item.id, answerDrafts[item.id] ?? "", false)) setAnswerDrafts((old) => ({...old, [item.id]: ""}));
+                        }}>Save for follow-up</button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

@@ -1,15 +1,18 @@
+import { acquireAiSlot, BodyTooLargeError, readBoundedJson } from "@/lib/api-guard";
 import { NextResponse } from "next/server";
 import { analyzeProjectRequest, BriefAnalysisError } from "@/lib/groq-analyzer";
 import { AnalyzeRequestSchema } from "@/lib/schemas";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 export async function POST(request: Request) {
   let body: unknown;
   try {
-    body = await request.json();
-  } catch {
+    body = await readBoundedJson(request);
+  } catch (error) {
+    if (error instanceof BodyTooLargeError) return NextResponse.json({ error: "Request is too large.", code: "PAYLOAD_TOO_LARGE" }, { status: 413 });
     return NextResponse.json(
       {
         error: "Invalid JSON request body.",
@@ -32,8 +35,14 @@ export async function POST(request: Request) {
     );
   }
 
+  const release = acquireAiSlot();
+  if (!release) return NextResponse.json({ error: "BriefReady is busy. Wait a moment and try again.", code: "APP_RATE_LIMIT" }, { status: 429, headers: { "Retry-After": "60" } });
   try {
-    const result = await analyzeProjectRequest(parsedInput.data.projectRequest, parsedInput.data.projectType);
+    const result = await analyzeProjectRequest(
+      parsedInput.data.projectRequest,
+      parsedInput.data.projectType,
+      parsedInput.data.clarifications, request.signal
+    );
     return NextResponse.json(result, { status: 200 });
   } catch (error) {
     if (error instanceof BriefAnalysisError) {
@@ -54,5 +63,7 @@ export async function POST(request: Request) {
       },
       { status: 500 }
     );
+  } finally {
+    release();
   }
 }

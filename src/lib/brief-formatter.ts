@@ -24,6 +24,14 @@ export function formatSectionAsMarkdown(
         for (const req of brief.confirmedRequirements) {
           lines.push(`- **[${req.category}]** ${req.requirement}`);
           lines.push(`  - Evidence: "${req.evidenceQuote}"`);
+          if (req.evidenceSource === "client_clarification") {
+            lines.push(`  - Added by you · Client clarification${req.clarificationQuestion ? ": " + req.clarificationQuestion : ""}`);
+          }
+          if (req.userSuggestedWording !== undefined) {
+            lines.push(
+              `  - User-suggested wording (not source-verified): ${req.userSuggestedWording}`
+            );
+          }
           if (req.scopeClarification) {
             lines.push(`  - Scope detail to confirm: ${req.scopeClarification}`);
           }
@@ -53,6 +61,11 @@ export function formatSectionAsMarkdown(
           lines.push(`- **"${item.phrase}"**`);
           lines.push(`  - Issue: ${item.issue}`);
           lines.push(`  - Clarification Needed: ${item.clarificationNeeded}`);
+          if (item.userSuggestedClarification !== undefined) {
+            lines.push(
+              `  - User-suggested clarification: ${item.userSuggestedClarification}`
+            );
+          }
         }
       }
       return lines.join("\n");
@@ -67,6 +80,11 @@ export function formatSectionAsMarkdown(
           lines.push(`- **[${item.priority.toUpperCase()}] ${item.topic}**`);
           lines.push(`  - Why It Matters: ${item.whyItMatters}`);
           lines.push(`  - Suggested Decision: ${item.suggestedDecision}`);
+          if (item.userSuggestedDecision !== undefined) {
+            lines.push(
+              `  - User-suggested decision: ${item.userSuggestedDecision}`
+            );
+          }
         }
       }
       return lines.join("\n");
@@ -86,12 +104,25 @@ export function formatSectionAsMarkdown(
           lines.push(
             `- ${box} **${item.title}** (${sourceLabel}) — ${item.description}`
           );
+          if (
+            item.userSuggestedTitle !== undefined ||
+            item.userSuggestedDescription !== undefined
+          ) {
+            lines.push(
+              `  - User-suggested wording (not source-verified): ${item.userSuggestedTitle ?? item.title} — ${item.userSuggestedDescription ?? item.description}`
+            );
+          }
           if (item.source === "explicit_request" && item.evidenceQuote) {
             lines.push(
               `  - Source (verified): "${item.evidenceQuote}"`
             );
           }
         }
+      }
+      const decisions = brief.confirmedRequirements.filter((item) => item.clarificationQuestion);
+      if (decisions.length) {
+        lines.push("", "### Clarified scope decisions (not completed implementation)");
+        for (const item of decisions) lines.push(`- [x] ${item.clarificationQuestion} — ${item.requirement} (Added by you)`);
       }
       return lines.join("\n");
     }
@@ -106,6 +137,9 @@ export function formatSectionAsMarkdown(
             `${index + 1}. **[${item.priority.toUpperCase()} | ${item.category}]** ${item.question}`
           );
           lines.push(`   - Rationale: ${item.rationale}`);
+          if (item.userSuggestedQuestion !== undefined) {
+            lines.push(`   - User-suggested question: ${item.userSuggestedQuestion}`);
+          }
         });
       }
       return lines.join("\n");
