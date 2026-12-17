@@ -1,138 +1,190 @@
-# BriefReady
+# BriefReady — Round 3
 
-**Turn vague ideas into crystal-clear project briefs.**
+**Turn ambiguous client requests into clear, actionable project briefs.**
 
-BriefReady is a Next.js App Router application that helps freelancers, agencies, and developers transform unstructured client project requests into verified, actionable project briefs. It pairs fast server-side AI extraction via the **Groq API** with a **deterministic TypeScript verification layer** to reduce unsupported AI claims in confirmed scope. Verification is heuristic, not a guarantee of correctness.
+BriefReady is an AI-powered requirements analysis and project scoping workspace for freelancers, developers, and agencies. It combines AI extraction with source-grounded verification to distinguish what a client actually requested from assumptions, unclear wording, and decisions that still need discussion.
 
-## Key Features
+| Project | Details |
+| --- | --- |
+| Hackathon | TryHackingMe — We Code Coders, Round 3 |
+| Team | Pixel Paraside |
+| Team leader | K J Joseph |
+| Source code | [GitHub repository](https://github.com/joseph-04git/BriefReady) |
+| Application | [BriefReady on Vercel](https://brief-ready-snowy.vercel.app) |
+| Round 3 implementation commit | [`c9b1fad`](https://github.com/joseph-04git/BriefReady/commit/c9b1fad) |
 
-- **Quote-Verified Confirmed Requirements**: Extracted requirements are checked deterministically against the user's original request. Claims without matching verbatim/normalized quotes or with speculative wording are separated into **Flagged Assumptions**. A confirmed intent can remain confirmed while its missing measurable target is called out for clarification; vague-only claims remain in **Unclear Wording**.
-- **Vague-Term Detection**: Combines an explicit lexicon (e.g., *"modern"*, *"soon"*, *"fast"*, *"user-friendly"*) with model-detected ambiguity. Vague-only claims are not treated as actionable confirmed requirements.
-- **Project Types & Scoping Checklists**: Website, web application, mobile application, AI/ML, IoT/hardware, and general projects use tailored checklists. Strong domain signals select a primary type while the original request remains available to extraction. Smart-home and agriculture hardware get distinct IoT scoping prompts.
-- **Missing Information & Decisions**: Combines AI analysis with project-specific deterministic checks for web, mobile attendance, AI/ML, IoT/hardware, and general events. Questions are deduplicated and filtered when the client has already supplied the requested decision.
-- **Source-to-Brief Split View**: Select an original-source evidence quote to highlight it beside the brief.
-- **Interactive Deliverables Checklist**: Track deliverable readiness with interactive checkboxes and inline editing. Explicitly requested deliverables are distinguished from AI suggestions, which are marked for scope confirmation.
-- **Provenance-Preserving Edits**: User wording changes are stored separately from client-verified requirements and deliverables, labeled as unverified suggestions, and preserved across reanalysis.
-- **Inline Editing Provenance**: Edited items receive an **Added by you** marker.
-- **Prioritized Client Questions**: Deduplicated, actionable discovery questions sorted by priority (`high`, `medium`, `low`).
-- **One-Click Markdown Export**: Copy individual sections or the complete brief (including edits and checklist progress).
-- **Project Workspace**: Browse atomic verification, readiness, clarification history, scope changes, suggested dependencies, acceptance criteria, version history, and selectable exports in a responsive workspace.
-- **Local Project History**: Projects, saved versions, client answers, and approved scope baselines are Zod-validated and stored in this browser's `localStorage`; they are not synchronized to a server.
-- **Document Import**: Read TXT, Markdown, DOCX, and text-based PDF files in the browser. Files are limited to 5 MB, extracted text to 12,000 characters, and PDFs to 100 pages. Scanned PDFs requiring OCR are not supported.
-- **Voice Input**: Uses the browser's Speech Recognition API when available; support and microphone permission depend on the browser and device.
-- **Evidence-Filtered Semantic Review**: Optional Groq review suggestions are schema-validated. Findings without exact source quotes and dependencies referring to unknown requirement IDs are filtered; suggestions never alter confirmed scope.
-- **No Login Required**: Ready to use immediately and suitable for serverless deployment on Vercel.
+The Round 3 implementation has been pushed; final live-provider and public-deployment validation are still to be recorded. **No login or demo credentials are required.**
 
-## Tech Stack
+## Quick start for users and judges
 
-- **Framework**: Next.js 16 (App Router) + React 19 + TypeScript
-- **Styling**: Tailwind CSS v4
-- **AI Backend**: Official `groq-sdk` inside a server-only Route Handler (`/api/analyze`)
-- **Document Import**: `mammoth` for DOCX and `pdfjs-dist` for PDF text extraction; parsing happens in the browser.
-- **Validation & Verification**: Zod + deterministic TypeScript verification (`src/lib/verification.ts`)
-- **Testing**: Vitest (`src/lib/__tests__/verification.test.ts`, `src/lib/__tests__/project-type.test.ts`)
+1. Open the application and paste a client request, choose a built-in example, or import a document.
+2. Select **Generate Project Brief**.
+3. Review confirmed requirements, source evidence, flagged assumptions, unclear wording, missing decisions, and deliverables.
+4. Confirm actual client answers to resolve questions and update the brief.
+5. Explore the workspace for project readiness, dependency suggestions, scope changes, acceptance criteria, and saved versions.
+6. Copy the brief, download Markdown, or use **Print / Save as PDF** from the Export center.
 
-## Round 3 improvements
+### Example request
 
-1. **Semantic evidence checks** — numbers, units, dates, negation, conservative typo recovery, and contradiction detection. Unsupported claims are kept outside confirmed scope.
-2. **Contextual scoping** — stronger domain-aware questions and linked missing-decision prompts, with a 30-request labelled regression fixture.
-3. **Live clarification sync** — answer a question, explicitly confirm what the client said, and update confirmed scope, question ranking, decision checklist, history and Markdown without another model call. Uncertain answers remain open. Client answers are marked **Added by you · Client clarification**.
+> Build an Android hospital appointment application. Patients should register, search for doctors, book appointments and receive reminders. Doctors should manage their availability. The budget is ₹80,000 and the deadline is 45 days. Payment and the notification delivery method are not decided yet.
 
-## Getting Started
+The application should distinguish the stated requirements and constraints from undecided payment and notification choices. Dependencies and acceptance criteria are suggestions to review with the client, not new approved scope.
 
-### 1. Install dependencies
+## Features
 
-Use Node.js 24 LTS and npm. Open a terminal in the folder containing this README and package.json.
+| Area | Implemented capabilities |
+| --- | --- |
+| Input | Paste or import TXT, Markdown, DOCX, and selectable-text PDF; example requests; supported-browser voice input |
+| Analysis | Structured Groq analysis, project-type classification, requirement extraction, ambiguity and assumption detection |
+| Evidence verification | Original-source highlighting, atomic requirement ledger, quote and fact checks, contradiction detection, project constraints |
+| Contextual scoping | Domain-aware questions and decision checklists for websites, web apps, mobile apps, AI/ML, IoT/hardware, and general projects |
+| Client clarification | Prioritized questions, confirmed answers, immediate scope updates, linked decision completion, answer history and provenance |
+| Readiness | Explainable heuristic score with outstanding decisions and next steps |
+| Scope Guardian | Compare incremental requests or complete revised briefs against the approved baseline; review, accept, reject, or discuss suggested scope changes |
+| Dependency map | Verified functional requirements, suggested prerequisite relationships, standalone nodes, zoom, pan, reset, source details, and text fallback |
+| Acceptance criteria | Suggested testable criteria, editable text, and explicit approval/rejection |
+| Project management | Local project history, named versions and restoration, editable brief sections, interactive deliverable checklist |
+| Output | Complete or selected Markdown copy/download and browser print-to-PDF |
+| Reliability | Input validation, bounded provider attempts, sanitized errors, recovery from invalid provider JSON, responsive layouts and local persistence |
+
+## Three improvements committed in Round 2
+
+### 1. Semantic verification engine
+
+Checks source quotations, numbers, dates, units and negation; performs conservative typo recovery; retains contradictions for review instead of treating unsupported claims as confirmed requirements. Explicit user-provided clarifications retain their own provenance.
+
+### 2. Contextual scoping templates
+
+Applies project-type-specific decision rules and deduplicates related questions. A labelled suite of 30 authored requests detects 63 of 63 expected decision gaps. This is controlled-fixture recall, not a measurement of overall live-model accuracy.
+
+### 3. Live clarification synchronization
+
+Confirmed client answers immediately update the brief, remove the linked resolved decision and question, update the checklist, and appear in exports without another model call. Uncertain answers remain open. Local persistence retains the confirmed answers after refresh.
+
+### Product polish and reliability fixes
+
+- Recovered source context across coordinated requirements and line breaks.
+- Corrected clinician scheduling classification and currency/deadline extraction.
+- Deduplicated payment, notification-channel and app-store decisions.
+- Fixed the dependency-map empty state and expanded rules beyond commerce. The hospital scenario now shows five verified nodes and three suggested connections in the local browser replay.
+- Removed the forced Turbopack worker-thread strategy, synchronized the lockfile, and migrated Vitest configuration to ESM.
+
+## Technical architecture
+
+```mermaid
+flowchart TD
+    U[User browser] --> W[Next.js / React workspace]
+    W --> A["POST /api/analyze"]
+    A --> V[Zod validation and request safeguards]
+    V --> G[Groq model]
+    G --> E[Deterministic evidence verification and scoping]
+    E --> W
+    W --> R["POST /api/review — optional advisory review"]
+    R --> GR[Groq advisory response]
+    GR --> F[Review schema and source-evidence filtering]
+    F --> W
+    W --> S[Validated localStorage]
+    W --> X[Markdown and browser PDF export]
+    I[Browser document extraction] --> W
+```
+
+The browser handles document extraction, workspace state, interactive editing, client clarification, and exports. The server-side routes handle Groq requests and validation. The API key is never included in the client bundle. Client-confirmed answers are applied locally without another AI call.
+
+## Technology stack
+
+| Layer | Technology |
+| --- | --- |
+| Frontend | Next.js 16.5.1 App Router, React 19, TypeScript, Tailwind CSS 4 |
+| Backend | Next.js server-side route handlers |
+| AI | Groq SDK; default model `openai/gpt-oss-120b` (configurable) |
+| Validation | Zod and deterministic TypeScript rules |
+| Document parsing | mammoth and pdfjs-dist |
+| Storage | Browser localStorage (no cloud database) |
+| Testing | Vitest, Playwright/Chromium, ESLint, TypeScript |
+| Deployment | Vercel |
+
+## Run locally
+
+### Prerequisites
+
+- Git
+- Node.js 24
+- npm
+- A Groq API key for live analysis and advisory review
+
+### 1. Clone and install
 
 ```bash
+git clone https://github.com/joseph-04git/BriefReady.git
+cd BriefReady
 npm ci
 ```
 
-### 2. Configure environment variables
+Run all commands from the project root containing `package.json` and `package-lock.json`.
 
-Copy `.env.example` to `.env.local`:
+### 2. Set environment variables
 
-```bash
-cp .env.example .env.local
-```
+Create `.env.local` from the sample file.
 
-On Windows PowerShell:
+Windows PowerShell:
 
 ```powershell
 Copy-Item .env.example .env.local
 ```
 
-Edit `.env.local` and add your Groq API key from [console.groq.com/keys](https://console.groq.com/keys):
+macOS/Linux:
+
+```bash
+cp .env.example .env.local
+```
+
+Open `.env.local` and configure:
 
 ```env
-GROQ_API_KEY=gsk_your_actual_groq_api_key_here
+GROQ_API_KEY=your_groq_api_key
 GROQ_MODEL=openai/gpt-oss-120b
 ```
 
-- `GROQ_API_KEY` **(Required)**: Server-side only. Never prefix it with `NEXT_PUBLIC_`.
-- `GROQ_MODEL` **(Optional)**: Defaults to `openai/gpt-oss-120b`. You can override it with another model ID supported by your Groq account.
+Get an API key from [Groq Console](https://console.groq.com/keys). `GROQ_API_KEY` is required for real AI analysis; `GROQ_MODEL` is optional. Never commit `.env.local` or expose its key with a `NEXT_PUBLIC_` prefix.
 
-### 3. Run the development server
+### 3. Start the application
 
 ```bash
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) in your browser.
+Open [http://localhost:3000](http://localhost:3000).
 
-## Scripts
+To run the production build locally:
 
-| Command | Description |
+```bash
+npm run build
+npm run start
+```
+
+## Testing and quality checks
+
+Recorded Round 3 local candidate results (17 December 2026):
+
+| Check | Result |
 | --- | --- |
-| `npm run dev` | Start Next.js development server |
-| `npm run build` | Build production bundle |
-| `npm run start` | Run production server |
-| `npm run lint` | Run ESLint checks |
-| `npm test` | Run Vitest verification & validation tests |
-| `npx tsc --noEmit` | Type-check the project |
-| `npm audit` | Check current dependency advisories |
-| `npm run test:browser` | Test core journeys against a local mock Groq service (build first) |
+| Vitest | 135/135 tests passed across 10 test files |
+| Labelled benchmark | 63/63 expected decision gaps found across 30 authored requests |
+| Fact consistency | 30/30 deliberately altered facts rejected in the fixture suite |
+| TypeScript | Passed |
+| ESLint | Passed |
+| Production build | Passed |
+| npm audit | 0 vulnerabilities reported at check time |
+| Production browser smoke | Passed with local mock Groq service |
 
-## Project Structure
+The browser smoke suite covers invalid requests, JSON-error recovery, confirmed-answer synchronization, refresh persistence, clipboard and Markdown download, TXT import, mobile viewport, and dependency-map interactions. These checks use a real browser and production Next.js routes but a local mock AI provider. They do not establish live-model accuracy, universal security, or human usability outcomes.
 
-- `src/app/page.tsx` — Homepage entry point
-- `src/app/api/analyze/route.ts` — Server-side `POST /api/analyze` Route Handler
-- `src/app/api/review/route.ts` — Validated, evidence-filtered `POST /api/review` Route Handler
-- `src/lib/schemas.ts` — Zod request/response schemas and TypeScript domain types
-- `src/lib/verification.ts` — Deterministic quote verification, vague-term lexicon, assumption separation, missing-decision checks, and question normalization
-- `src/lib/groq-analyzer.ts` — Server-side Groq SDK integration and error mapping
-- `src/lib/project-domain.ts` — Atomic requirement ledger, evidence status, readiness, scope comparison, dependencies, and acceptance criteria
-- `src/lib/workspace-state.ts` — Zod-validated browser-persisted project, clarification, version, and approved-baseline state
-- `src/lib/document-import.ts` — Browser-side TXT/Markdown/DOCX/PDF extraction and import limits
-- `src/lib/review-analyzer.ts` — Strict semantic-review request/response validation and source-quote filtering
-- `src/lib/brief-formatter.ts` — Markdown export helpers for complete briefs and individual sections
-- `src/components/BriefWorkspace.tsx` — Hero, input workspace, example presets, loading/error states
-- `src/components/ProjectWorkspace.tsx` — Responsive project workspace and review/export workflows
-- `src/components/BriefResults.tsx` — 5-section results UI with tabs/all-sections toggle, inline editing, interactive checklist, and copy actions
-
-## Import and Storage Notes
-
-- Document extraction is local to the browser. Only the request text is sent to the server when you generate or reanalyze a brief.
-- PDF files must contain selectable text. OCR is not provided.
-- Workspace projects and versions remain on the current browser/device. Clearing browser site data can remove them; there is no cloud backup or cross-device sync.
-- Voice recognition is supplied by the browser and may require a secure context, microphone permission, and network access depending on browser implementation.
-- Semantic review output is advisory. Findings must cite an exact source substring, and the server filters unsupported quotes and unknown requirement references. The live Groq API was not used as part of automated tests.
-
-## Deploying on Vercel
-
-1. Push this repository to GitHub, GitLab, or Bitbucket.
-2. Import the repository into [Vercel](https://vercel.com/new).
-3. In **Project Settings → Environment Variables**, add:
-   - `GROQ_API_KEY` = your Groq API key
-   - `GROQ_MODEL` = `openai/gpt-oss-120b` (optional)
-4. Deploy. AI analysis and semantic-review calls execute in the `/api/analyze` and `/api/review` server-side Route Handlers.
-
-## Round 3 checks and handoff
+### Reproduce the checks
 
 ```bash
 npm ci
 npm test
-npx tsc --noEmit
+npx tsc --noEmit --incremental false
 npm run lint
 npm audit
 npm run build
@@ -140,16 +192,63 @@ npx playwright install chromium
 npm run test:browser
 ```
 
-The browser smoke test starts the production application and a local fake Groq provider; no real key is needed. If necessary set PLAYWRIGHT_CHROMIUM_EXECUTABLE to a compatible Chromium executable. See [testing notes](docs/TESTING.md), [product report source](docs/ROUND3-REPORT.md), and [submission checklist](docs/SUBMISSION-CHECKLIST.md).
+The browser automation starts its own production app and local mock provider; no real API key is required for the suite. For a compatible existing Chromium installation, set the `PLAYWRIGHT_CHROMIUM_EXECUTABLE` environment variable.
 
-Before submission, configure the real Groq key on the deployment and verify the public link in an incognito window. Never commit the key. The project has no account/login wall, so no demo credentials are necessary. Run five real-developer usability sessions using docs/USER-TESTING.csv, record the actual results, and update the product report. Do not report mocked API tests as live provider or human testing.
+Final deployment checks and five independent developer sessions remain to be recorded, including the target of completing the main clarification-and-copy journey in under two minutes per participant.
 
-**Security and limitations:** API requests are validated and bounded, with per-process rate/concurrency safeguards, provider timeouts, and sanitized errors. These controls are not distributed abuse prevention. Client-request text is sent to the configured AI provider; avoid confidential material without permission. No server-side user database, access control, or cloud backup is provided.
+## Project structure
 
-### Live-test fixes
+```text
+BriefReady/
+├── public/                    Static public assets
+├── src/
+│   ├── app/
+│   │   ├── api/analyze/        Analysis endpoint
+│   │   ├── api/review/         Advisory review endpoint
+│   │   └── page.tsx            Application entry
+│   ├── components/            Input, result and project workspace
+│   └── lib/
+│       ├── verification.ts    Evidence and scoping rules
+│       ├── project-domain.ts  Ledger, readiness, scope and dependencies
+│       ├── workspace-state.ts  Local persistence and clarification state
+│       ├── groq-analyzer.ts    Server-side AI integration
+│       ├── review-analyzer.ts  Evidence-filtered advisory review
+│       ├── document-import.ts  Client-side document extraction
+│       ├── schemas.ts         Zod schemas
+│       └── __tests__/          Automated regression tests
+├── tests/                     Browser smoke test and labelled fixtures
+├── docs/                      Product report, testing, submission checklist
+├── .env.example               Environment setup template (no secrets)
+├── package.json
+└── README.md
+```
 
-The 17 December hospital-app validation revealed four issues that were corrected without changing product direction: coordinated source quotation recovery, functional scheduling classification, stricter currency extraction (and explicit relative deadlines), and deduplication of payment, notification and app-store decisions. The added regression suite retains 131 passing tests across 10 files; the production-browser mock-provider replay also passes. Regenerate any brief created by the earlier version to see the corrected analysis. Existing project history is preserved. Real-provider revalidation and deployment remain pending.
+## Deployment and privacy
 
-### Dependency map correction (17 December 2026)
+Import the existing repository into Vercel, set `GROQ_API_KEY` as a server-side production environment variable and optionally set `GROQ_MODEL`. Deploy the `main` branch and verify both analysis and optional review from an incognito browser. If the project is already linked, use the existing Vercel project and URL.
 
-The second hospital-app recording showed the map was hidden whenever the shopping-oriented rules returned no edges. The dependency map now includes every verified functional requirement, even when no connection is inferred, and suggests hospital appointment, attendance, sensor monitoring and model-training relationships alongside existing commerce rules. Connections are heuristic suggestions rather than client-approved facts. A topological layout keeps arrows pointing from prerequisites to dependents, with zoom/pan, scrolling, node evidence and text fallback. The recorded hospital scenario now shows five nodes and three suggested edges in the mock-provider browser replay. Registration remains a standalone node because booking authentication was not specified. Four new regressions bring the suite to 135 passing tests. Real-provider and deployment retests remain pending.
+- Requests are schema-validated and bounded; provider calls have bounded attempts and sanitized errors. Per-process limits are not distributed abuse protection.
+- Source text is sent to the configured AI provider for analysis or review. Avoid confidential material without authorization.
+- Documents are parsed locally; imports are limited to 5 MB, 12,000 extracted characters, and 100 PDF pages. Scanned PDFs requiring OCR are not supported.
+- Projects and versions are stored on the current browser/device. Clearing browser data can remove them. Export important work; cloud sync and backup are not implemented.
+- Verification, readiness, dependency relationships and acceptance criteria are heuristic/advisory. The user should confirm project commitments with the client.
+
+## Product roadmap
+
+| Phase | Planned development |
+| --- | --- |
+| Immediate | Live-provider and deployed-browser verification; record developer sessions; resolve observed issues |
+| Short term | Independent benchmark labels, precision evaluation, wider mobile and accessibility testing |
+| Medium term | Optional authenticated cloud workspaces, collaboration, secure storage, distributed abuse controls and monitoring |
+| Long term | Multilingual evaluation, OCR, workflow integrations and richer acceptance criteria |
+
+These are future improvements, not claims of existing functionality.
+
+## Documentation
+
+- [Round 3 product report source](docs/ROUND3-REPORT.md)
+- [Testing details and reproduction](docs/TESTING.md)
+- [User testing record](docs/USER-TESTING.csv)
+- [Submission checklist](docs/SUBMISSION-CHECKLIST.md)
+
+Built by **Team Pixel Paraside** for the We Code Coders hackathon.
