@@ -12,6 +12,7 @@ import {
 import { normalizeForComparison, questionKeys } from "./verification";
 import { requirementsConflict } from "./evidence-consistency";
 import { classifyRequirement } from "./project-domain";
+import { clarificationValidationError } from "./clarification-validation";
 
 const STORAGE_KEY = "briefready.workspace.v1";
 
@@ -384,6 +385,15 @@ export function buildClarificationContext(
   );
 }
 
+/** Pending answers stay in history but cannot become verification evidence. */
+export function buildConfirmedClarificationContext(project: WorkspaceProject) {
+  const confirmedIds = new Set(project.result.brief.confirmedRequirements
+    .filter((item) => item.evidenceSource === "client_clarification")
+    .map((item) => item.id));
+  return buildClarificationContext(project.clarifications.filter((thread) => thread.status === "resolved"))
+    .filter((item) => confirmedIds.has(`client-answer-${item.id}`));
+}
+
 export function mergeBriefsPreservingRequirements(
   previous: VerifiedProjectBrief,
   next: VerifiedProjectBrief
@@ -518,8 +528,9 @@ export function applyClientAnswer(project: WorkspaceProject, threadId: string, r
   if (!thread) return { success: false, error: "This question no longer exists." };
   if (thread.status === "resolved") return { success: false, error: "This question has already been resolved." };
   if (!answer || answer.length > 2000) return { success: false, error: "Enter a client answer between 1 and 2,000 characters." };
-  if (resolve && /^(?:not sure|unsure|unknown|tbd|to be decided|i (?:don't|do not) know|maybe|later|pending)(?:[.!?]|$)/i.test(answer)) {
-    return { success: false, error: "This answer is still uncertain. Save it for follow-up instead." };
+  if (resolve) {
+    const error = clarificationValidationError(thread.question, thread.topicKey, answer);
+    if (error) return { success: false, error };
   }
   const updated = addClarificationAnswer(thread, answer);
   const answers = buildClarificationContext(project.clarifications);
@@ -537,7 +548,7 @@ export function applyClientAnswer(project: WorkspaceProject, threadId: string, r
   const requirement = {
     id: `client-answer-${saved.id}`, requirement: saved.answer,
     clarificationQuestion: thread.question,
-    category: classifyRequirement(thread.question + " " + answer),
+    category: classifyRequirement(answer, false, thread.question),
     evidenceQuote: saved.answer, evidenceSource: "client_clarification" as const,
     quoteVerified: true as const, matchStatus: "exact" as const,
   };

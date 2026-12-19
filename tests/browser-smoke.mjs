@@ -129,6 +129,13 @@ try {
   assert(index >= 0, "Payment question must be visible");
   // Ancestor contains question, answer box and action.
   const box = page.locator("textarea[placeholder='Enter what the client actually confirmed…']").nth(index);
+  await box.fill("yes");
+  await page.getByRole("button", { name: "Confirm answer & update brief" }).nth(index).click();
+  await page.getByText("This answer does not fully resolve the question.", { exact: false }).waitFor();
+  assert.equal(await box.inputValue(), "yes");
+  assert.equal(providerCalls, 2, "An incomplete answer must not call the AI");
+  assert.equal(await question.evaluateAll((nodes) => nodes.some((node) => /payment provider|payment gateway/i.test(node.value))), true);
+  console.log("PASS incomplete answer is rejected and the decision stays open.");
   await box.fill(answer);
   await page.getByRole("button", { name: "Confirm answer & update brief" }).nth(index).click();
   await page.waitForFunction(() => ![...document.querySelectorAll('textarea[aria-label^="Edit question"]')].some((el) => /payment provider|payment gateway/i.test(el.value)));

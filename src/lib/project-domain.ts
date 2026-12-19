@@ -11,6 +11,7 @@ export type RequirementCategory =
   | "Non-functional"
   | "Business"
   | "Project constraint"
+  | "Technical decision"
   | "Assumption";
 
 export type EvidenceStatus =
@@ -138,18 +139,35 @@ function stableHash(value: string): string {
   return (hash >>> 0).toString(36).toUpperCase().padStart(7, "0");
 }
 
+// Keep relative delivery constraints separate from runtime response times.
+const DURATION = String.raw`(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:hours?|days?|weeks?|months?)`;
+function relativeDeadlines(source: string) {
+  const pattern = new RegExp(String.raw`\b(?:(?:deadline|delivery time|delivery deadline|completion deadline)\b\s*(?:(?:is|of)\s+|[:=]\s*)?(?:(?:within|in|at most)\s+)?|(?:deliver(?:y)?|finish|complete|launch|release|build|create|give)\b[^.!?;\n]{0,85}?\b(?:within|in|by)\s+)(${DURATION})\b`, "gi");
+  return [...source.matchAll(pattern)].filter((match) => {
+    const prefix = match[0].slice(0, -match[1].length);
+    const before = source.slice(Math.max(0, (match.index ?? 0) - 24), match.index);
+    return !/\b(?:not|never|cannot)\b/i.test(prefix) &&
+      !/\b(?:not|never|cannot|can't)\s*$/i.test(before) &&
+      !/\b(?:orders?|payments?|notifications?|responses?|backups?|reports?|emails?|requests?|messages?|shipments?)\s*(?:within|in|by)\s*$/i.test(prefix);
+  });
+}
+const MONEY = /(?:₹|\b(?:INR|USD|EUR|GBP)\b|\bRs\.?|\$|€|£)\s*\d+(?:,\d+)*(?:\.\d+)?|\b\d+(?:,\d+)*(?:\.\d+)?\s*(?:INR|USD|EUR|GBP|rupees?|dollars?|euros?|pounds?)\b/gi;
+
 export function classifyRequirement(
   requirement: string,
-  assumption = false
+  assumption = false,
+  clarificationQuestion = ""
 ): RequirementCategory {
   if (assumption) return "Assumption";
   if (
-    /\b(?:budget|cost ceiling|spend limit|deadline|due date|launch date|delivery date|milestone)\b|(?:₹|\bRs\.?|\bINR)\s*\d+(?:,\d+)*(?:\.\d+)?/i.test(
-      requirement
-    )
+    /\b(?:budget|cost ceiling|spend limit|deadline|due date|launch date|delivery date|milestone|start date)\b/i.test(requirement) ||
+    /\b(?:budget|cost ceiling|spend limit|deadline|due date|delivery date|milestone|start date)\b/i.test(clarificationQuestion) ||
+    new RegExp(MONEY.source, "i").test(requirement) ||
+    relativeDeadlines(requirement).length > 0
   ) {
     return "Project constraint";
   }
+  if (/\b(?:technology stack|tech stack|database(?: technology)?|hosting|deployment|payment (?:gateway|provider|processor)|model architecture|dataset|training approach)\b/i.test(clarificationQuestion)) return "Technical decision";
   if (BUSINESS_PATTERN.test(requirement)) return "Business";
   if (isSchedulingAvailability(requirement)) return "Functional";
   if (NON_FUNCTIONAL_PATTERN.test(requirement)) return "Non-functional";
@@ -243,7 +261,8 @@ function toLedgerItems(
   evidenceQuote: string,
   source: string,
   assumption: boolean,
-  supplementalSources: VerificationSource[]
+  supplementalSources: VerificationSource[],
+  clarificationQuestion = ""
 ): RequirementLedgerItem[] {
   const atomicRequirements = splitCompoundRequirement(requirement);
 
@@ -258,9 +277,9 @@ function toLedgerItems(
       evidenceStatus !== "approximate" &&
       evidenceStatus !== "unsupported" &&
       (normalizeForComparison(atomicRequirement) === normalizeForComparison(evidenceQuote) || claimIsSupportedByQuote(atomicRequirement, evidenceQuote));
-    const category = classifyRequirement(atomicRequirement, assumption);
+    const category = classifyRequirement(atomicRequirement, assumption, clarificationQuestion);
     return {
-      id: `${category === "Project constraint" ? "PC" : "FR"}-${stableHash(
+      id: `${category === "Project constraint" ? "PC" : category === "Technical decision" ? "TD" : "FR"}-${stableHash(
         normalizeForComparison(atomicRequirement)
       )}`,
       sourceId,
@@ -305,7 +324,8 @@ export function buildRequirementLedger(
         item.evidenceQuote,
         originalRequest,
         false,
-        supplementalSources
+        supplementalSources,
+        item.clarificationQuestion
       )
     ),
     ...brief.flaggedAssumptions.flatMap((item) =>
@@ -329,14 +349,13 @@ export function buildRequirementLedger(
 
 export function extractProjectConstraints(source: string): ProjectConstraint[] {
   const constraints: ProjectConstraint[] = [];
-  const budgetPattern =
-    /(?:budget|cost ceiling|spending limit)[^.!?\n]{0,32}(?:₹|\bINR\b|\bRs\.?|\$|€|£)\s*\d+(?:,\d+)*(?:\.\d+)?|(?:₹|\bINR\b|\bRs\.?|\$|€|£)\s*\d+(?:,\d+)*(?:\.\d+)?/gi;
+  const budgetPattern = new RegExp(String.raw`(?:budget|cost ceiling|spending limit)[^.!?\n]{0,32}(?:${MONEY.source})|(?:${MONEY.source})`, "gi");
   for (const match of source.matchAll(budgetPattern)) {
     const evidenceQuote = match[0].trim();
     constraints.push({
       id: `PC-${stableHash(normalizeForComparison(evidenceQuote))}`,
       kind: "Budget",
-      value: evidenceQuote.match(/(?:₹|\bINR\b|\bRs\.?|\$|€|£)\s*\d+(?:,\d+)*(?:\.\d+)?/i)?.[0] ?? evidenceQuote,
+      value: evidenceQuote.match(new RegExp(MONEY.source, "i"))?.[0] ?? evidenceQuote,
       evidenceQuote,
     });
   }
@@ -354,8 +373,7 @@ export function extractProjectConstraints(source: string): ProjectConstraint[] {
       evidenceQuote,
     });
   }
-  const relativeDeadlinePattern = /\b(?:deadline|delivery time|delivery deadline|completion deadline)\b\s*(?:(?:is|of)\s+|[:=]\s*)?(?:(?:within|in|at most)\s+)?(\d+\s*(?:days?|weeks?|months?))\b/gi;
-  for (const match of source.matchAll(relativeDeadlinePattern)) {
+  for (const match of relativeDeadlines(source)) {
     const evidenceQuote = match[0].trim();
     constraints.push({ id: `PC-${stableHash(normalizeForComparison(evidenceQuote))}`, kind: "Deadline", value: match[1], evidenceQuote });
   }
@@ -419,6 +437,16 @@ export function calculateReadiness(
       item.priority,
     ])
   );
+  // A question without a generated missing-information row still represents
+  // an open decision. Avoid double counting linked or already represented gaps.
+  for (const question of brief.clientQuestions) {
+    if (question.relatedMissingId && brief.missingInformation.some((item) => item.id === question.relatedMissingId)) continue;
+    if (question.relatedUnclearId && brief.unclearWording.some((item) => item.id === question.relatedUnclearId)) continue;
+    if (question.questionKey && brief.missingInformation.some((item) => item.questionKey === question.questionKey)) continue;
+    const key = normalizeForComparison(question.question);
+    const previous = uniqueMissing.get(key);
+    if (!previous || question.priority === "high" || (question.priority === "medium" && previous === "low")) uniqueMissing.set(key, question.priority);
+  }
   const criticalGaps = [...uniqueMissing.values()].filter(
     (priority) => priority === "high"
   ).length;
@@ -492,7 +520,7 @@ export function calculateReadiness(
     nextSteps:
       nextSteps.length > 0
         ? nextSteps
-        : ["Review the approved scope and confirm the remaining deliverables."],
+        : uniqueMissing.size > 0 ? ["Answer the remaining client questions before confirming scope."] : ["Review the approved scope and confirm the remaining deliverables."],
     isHeuristic: true,
   };
 }
@@ -867,6 +895,14 @@ export function generateAcceptanceCriterion(
   const text = requirement.requirement;
   const criteriaRules: Array<[RegExp, string]> = [
     [
+      /\bhome\b.*\babout\b.*\bprojects?\b.*\bcontact\b/i,
+      "Given the portfolio is open, when a visitor navigates to Home, About, Projects and Contact, then each agreed page or section opens and displays its corresponding client-approved content.",
+    ],
+    [
+      /\bportfolio website\b/i,
+      "Given the delivered portfolio is opened in a browser, when a visitor views it, then the agreed portfolio content is visible and each client-approved navigation item opens its intended page or section.",
+    ],
+    [
       /\b(?:register|create an account|sign up)\b/i,
       "Given a visitor has the information required by the agreed registration flow, when they submit the registration form, then the system creates an account if the submitted information meets the agreed validation rules.",
     ],
@@ -892,9 +928,16 @@ export function generateAcceptanceCriterion(
     ],
   ];
   const matched = criteriaRules.find(([pattern]) => pattern.test(text));
-  const textResult =
-    matched?.[1] ??
-    `Given the agreed preconditions for “${text}”, when the described action is performed, then an observable result can be checked against this requirement; confirm any business rules or thresholds before approval.`;
+  const deadline = extractProjectConstraints(text).find((item) => item.kind === "Deadline");
+  const budget = extractProjectConstraints(text).find((item) => item.kind === "Budget");
+  const textResult = requirement.category === "Project constraint" && deadline
+    ? `Given the agreed start date and delivery definition, when the completed project is handed over, then the recorded delivery date satisfies “${deadline.value}”. Confirm the start date and what counts as delivery before approval.`
+    : requirement.category === "Project constraint" && budget
+    ? `Given the agreed billable scope and currency, when the final project cost is reviewed, then the cost stays within the agreed budget of ${budget.value}. Confirm inclusions before approval.`
+    : requirement.category === "Technical decision"
+    ? `Inspect the delivered configuration and implementation against the confirmed decision: “${text}”. Specify the exact configuration or evidence needed before approving.`
+    : matched?.[1] ??
+    `Acceptance criterion needs client detail: define a concrete action, expected observable result, and any applicable thresholds for “${text}” before approval.`;
   return {
     id: `AC-${stableHash(`${requirement.id}:${textResult}`)}`,
     requirementId: requirement.id,

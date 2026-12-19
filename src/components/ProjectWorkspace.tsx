@@ -59,7 +59,7 @@ import {
   applyClientAnswer,
   addClarificationFollowUp,
   addWorkspaceVersion,
-  buildClarificationContext,
+  buildConfirmedClarificationContext,
   clearWorkspaceStore,
   createWorkspaceProject,
   createWorkspaceStore,
@@ -170,7 +170,7 @@ function escapeHtml(text: string): string {
 function selectedSourceEvidence(
   project: WorkspaceProject
 ): VerificationSource[] {
-  return buildClarificationContext(project.clarifications).map((item) => ({
+  return buildConfirmedClarificationContext(project).map((item) => ({
     id: item.id,
     label: `Client answer: ${item.question}`,
     text: item.answer,
@@ -368,9 +368,10 @@ export function ProjectWorkspace({
     dependencies
   );
   const selectedDependency = dependencyNodes.find((item) => item.id === selectedRequirement?.id);
-  const criteria = project?.acceptanceCriteria.length
-    ? project.acceptanceCriteria
-    : ledger.map(generateAcceptanceCriterion);
+  const criteria = ledger.filter((item) => item.verified).map((item) =>
+    project?.acceptanceCriteria.find((criterion) => criterion.requirementId === item.id) ??
+    generateAcceptanceCriterion(item)
+  );
 
   const persistStore = (nextStore: WorkspaceStore) => {
     setStore(nextStore);
@@ -393,7 +394,7 @@ export function ProjectWorkspace({
       saveProject(
         updateProjectAcceptanceCriteria(
           project,
-          ledger.map(generateAcceptanceCriterion)
+          ledger.filter((item) => item.verified).map(generateAcceptanceCriterion)
         )
       );
     }
@@ -463,7 +464,7 @@ export function ProjectWorkspace({
       const result = await onReanalyze(
         project.originalRequest,
         project.projectType,
-        buildClarificationContext(project.clarifications)
+        buildConfirmedClarificationContext(project)
       );
       setPendingResult({ projectId: project.id, updatedAt: project.updatedAt, result });
       setActiveSection("clarification");
@@ -1321,10 +1322,10 @@ export function ProjectWorkspace({
                   type="button"
                   className={`${PRIMARY_BUTTON_CLASS} mt-4`}
                   onClick={handleReanalyze}
-                  disabled={isReanalyzing || buildClarificationContext(project.clarifications).length === 0}
+                  disabled={isReanalyzing || buildConfirmedClarificationContext(project).length === 0}
                 >
                   {isReanalyzing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
-                  Optional AI reanalysis with saved answers
+                  Optional AI reanalysis with confirmed answers
                 </button>
               </div>
 
